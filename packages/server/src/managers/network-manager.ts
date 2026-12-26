@@ -46,11 +46,15 @@ export const NETWORK_INTERCEPTOR_SCRIPT = `
     if (this._devtools) {
       this._devtools.requestBody = typeof body === 'string' ? body.substring(0, 4096) : null;
       var entry = this._devtools;
+      this._devtools = null;
+      var finished = false;
       var queue = g.${GLOBAL_NETWORK_KEY};
       function failed() { entry.error = 'Network error'; }
       function timedOut() { entry.error = 'Timeout'; }
       function aborted() { entry.error = 'Aborted'; }
       function finish() {
+        if (finished) return;
+        finished = true;
         this.removeEventListener('loadend', finish);
         this.removeEventListener('error', failed);
         this.removeEventListener('timeout', timedOut);
@@ -81,6 +85,13 @@ export const NETWORK_INTERCEPTOR_SCRIPT = `
       this.addEventListener('error', failed);
       this.addEventListener('timeout', timedOut);
       this.addEventListener('abort', aborted);
+      try {
+        return origSend.apply(this, arguments);
+      } catch (error) {
+        failed();
+        finish.call(this);
+        throw error;
+      }
     }
     return origSend.apply(this, arguments);
   };

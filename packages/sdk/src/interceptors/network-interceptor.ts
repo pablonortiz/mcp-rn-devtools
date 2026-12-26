@@ -1,142 +1,111 @@
-import type { NetworkRequest, SDKMessage } from '@mcp-rn-devtools/shared';
+import type { NetworkRequest } from '@mcp-rn-devtools/shared';
 import type { WSClient } from '../bridge/ws-client.js';
 import { uuid } from '../utils/uuid.js';
 
-// Extend XMLHttpRequest with our tracking data
-interface TrackedXHR extends XMLHttpRequest {
-  _sdkDevtools?: {
-    id: string;
-    method: string;
-    url: string;
-    requestHeaders: Record<string, string>;
-    requestBody: string | null;
-    startTime: number;
+type Capture = Omit<NetworkRequest, 'source'>;
+
+function readHeaders(xhr: XMLHttpRequest) {
+  const headers: Record<string, string> = {};
+  try {
+    for (const line of (xhr.getAllResponseHeaders() ?? '').split(/\r?\n/)) {
+      const separator = line.indexOf(':');
+      if (separator > 0) headers[line.slice(0, separator)] = line.slice(separator + 1).trim();
+    }
+  } catch { /* response headers may be unavailable */ }
+  return headers;
+}
+
+function readBody(xhr: XMLHttpRequest) {
+  try {
+    if (xhr.responseType === '' || xhr.responseType === 'text') return xhr.responseText?.slice(0, 4096) ?? null;
+  } catch { /* aborted request */ }
+  return null;
+}
+
+function captureResponse(xhr: XMLHttpRequest, request: Capture, error?: string): Capture {
+  const endTime = Date.now();
+  return {
+    ...request, error, endTime,
+    status: error ? null : xhr.status,
+    duration: endTime - request.startTime,
+    responseHeaders: readHeaders(xhr),
+    responseBody: readBody(xhr),
   };
 }
 
-export function installNetworkInterceptor(client: WSClient): () => void {
-  const XHR = (globalThis as any).XMLHttpRequest as typeof XMLHttpRequest | undefined;
-  if (!XHR) return () => {};
-
-  const origOpen = XHR.prototype.open;
-  const origSend = XHR.prototype.send;
-  const origSetRequestHeader = XHR.prototype.setRequestHeader;
-
-  XHR.prototype.open = function (this: TrackedXHR, method: string, url: string | URL, ...rest: any[]) {
-    this._sdkDevtools = {
-      id: `sdk-net-${uuid()}`,
-      method,
-      url: typeof url === 'string' ? url : url.toString(),
-      requestHeaders: {},
-      requestBody: null,
-      startTime: Date.now(),
-    };
-    return origOpen.call(this, method, url, ...rest);
-  } as typeof XHR.prototype.open;
-
-  XHR.prototype.setRequestHeader = function (this: TrackedXHR, name: string, value: string) {
-    if (this._sdkDevtools) {
-      this._sdkDevtools.requestHeaders[name] = value;
-    }
-    return origSetRequestHeader.call(this, name, value);
+function watchResponse(xhr: XMLHttpRequest, respond: (error?: string) => void) {
+  let failure: string | undefined;
+  let finished = false;
+  const failed = () => { failure = 'Network error'; };
+  const timedOut = () => { failure = 'Timeout'; };
+  const aborted = () => { failure = 'Aborted'; };
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    xhr.removeEventListener('loadend', finish);
+    xhr.removeEventListener('error', failed);
+    xhr.removeEventListener('timeout', timedOut);
+    xhr.removeEventListener('abort', aborted);
+    respond(failure);
   };
+  xhr.addEventListener('loadend', finish);
+  xhr.addEventListener('error', failed);
+  xhr.addEventListener('timeout', timedOut);
+  xhr.addEventListener('abort', aborted);
+  return () => { failed(); finish(); };
+}
 
-  XHR.prototype.send = function (this: TrackedXHR, body?: XMLHttpRequestBodyInit | null) {
-    if (this._sdkDevtools) {
-      this._sdkDevtools.requestBody = typeof body === 'string' ? body.substring(0, 4096) : null;
-      const entry = this._sdkDevtools;
+export function installNetworkInterceptor(client: WSClient): () => void {
+  if (typeof XMLHttpRequest !== 'function') return () => {};
+  const prototype = XMLHttpRequest.prototype;
+  const { open, send, setRequestHeader } = prototype;
+  const requests = new WeakMap<XMLHttpRequest, Capture>();
+  let active: WSClient | null = client;
 
-      // Send request start
-      const requestMsg: SDKMessage = {
-        type: 'network:request',
-        payload: {
-          request: {
-            id: entry.id,
-            url: entry.url,
-            method: entry.method,
-            status: null,
-            requestHeaders: entry.requestHeaders,
-            requestBody: entry.requestBody,
-            startTime: entry.startTime,
-          } satisfies Omit<NetworkRequest, 'source'>,
-        },
-        timestamp: Date.now(),
-        id: uuid(),
-      };
-      client.send(requestMsg);
-
-      const sendResponse = (xhr: TrackedXHR, error?: string) => {
-        const endTime = Date.now();
-        const responseHeaders: Record<string, string> = {};
-        try {
-          const headers = xhr.getAllResponseHeaders();
-          if (headers) {
-            for (const line of headers.split('\r\n')) {
-              const idx = line.indexOf(': ');
-              if (idx > 0) {
-                responseHeaders[line.substring(0, idx)] = line.substring(idx + 2);
-              }
-            }
-          }
-        } catch { /* ignore */ }
-
-        let responseBody: string | null = null;
-        try {
-          if (xhr.responseType === '' || xhr.responseType === 'text') {
-            responseBody = typeof xhr.responseText === 'string'
-              ? xhr.responseText.substring(0, 4096)
-              : null;
-          }
-        } catch { /* ignore */ }
-
-        const responseMsg: SDKMessage = {
-          type: 'network:response',
-          payload: {
-            request: {
-              id: entry.id,
-              url: entry.url,
-              method: entry.method,
-              status: error ? null : xhr.status,
-              requestHeaders: entry.requestHeaders,
-              responseHeaders,
-              requestBody: entry.requestBody,
-              responseBody,
-              startTime: entry.startTime,
-              endTime,
-              duration: endTime - entry.startTime,
-              error,
-            } satisfies Omit<NetworkRequest, 'source'>,
-          },
-          timestamp: Date.now(),
-          id: uuid(),
-        };
-        client.send(responseMsg);
-      };
-
-      let failure: string | undefined;
-      const failed = () => { failure = 'Network error'; };
-      const timedOut = () => { failure = 'Timeout'; };
-      const aborted = () => { failure = 'Aborted'; };
-      const finish = () => {
-        this.removeEventListener('loadend', finish);
-        this.removeEventListener('error', failed);
-        this.removeEventListener('timeout', timedOut);
-        this.removeEventListener('abort', aborted);
-        sendResponse(this, failure);
-      };
-      this.addEventListener('loadend', finish);
-      this.addEventListener('error', failed);
-      this.addEventListener('timeout', timedOut);
-      this.addEventListener('abort', aborted);
+  const trackedOpen = function (this: XMLHttpRequest, method: string, url: string | URL, ...rest: any[]) {
+    if (active) {
+      requests.set(this, {
+        id: `sdk-net-${uuid()}`, method, url: String(url), status: null, requestHeaders: {}, startTime: Date.now(),
+      });
     }
+    return open.call(this, method, url, ...rest);
+  } as typeof open;
 
-    return origSend.call(this, body);
-  } as typeof XHR.prototype.send;
+  function trackedHeader(this: XMLHttpRequest, name: string, value: string) {
+    const request = requests.get(this);
+    if (active && request?.requestHeaders) request.requestHeaders[name] = value;
+    return setRequestHeader.call(this, name, value);
+  }
 
-  // Return cleanup function
+  const trackedSend = function (this: XMLHttpRequest, body?: XMLHttpRequestBodyInit | null) {
+    const request = requests.get(this);
+    if (!active || !request) return send.call(this, body);
+    requests.delete(this);
+    request.requestBody = typeof body === 'string' ? body.slice(0, 4096) : null;
+    active.send({ type: 'network:request', payload: { request }, timestamp: Date.now(), id: uuid() });
+
+    const fail = watchResponse(this, (error) => {
+      active?.send({
+        type: 'network:response', payload: { request: captureResponse(this, request, error) },
+        timestamp: Date.now(), id: uuid(),
+      });
+    });
+    try {
+      return send.call(this, body);
+    } catch (error) {
+      fail();
+      throw error;
+    }
+  } as typeof send;
+
+  prototype.open = trackedOpen;
+  prototype.setRequestHeader = trackedHeader;
+  prototype.send = trackedSend;
   return () => {
-    XHR.prototype.open = origOpen;
-    XHR.prototype.send = origSend;
-    XHR.prototype.setRequestHeader = origSetRequestHeader;
+    // CDP may have wrapped these methods after the SDK mounted.
+    active = null;
+    if (prototype.open === trackedOpen) prototype.open = open;
+    if (prototype.setRequestHeader === trackedHeader) prototype.setRequestHeader = setRequestHeader;
+    if (prototype.send === trackedSend) prototype.send = send;
   };
 }

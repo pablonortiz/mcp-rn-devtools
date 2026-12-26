@@ -8,13 +8,18 @@ import { NETWORK_INTERCEPTOR_SCRIPT, NetworkManager } from '../src/managers/netw
 
 afterEach(() => vi.unstubAllGlobals());
 
-function makeRuntime() {
-  class FakeRequest extends EventTarget {
+function makeRequestClass() {
+  return class FakeRequest extends EventTarget {
     status = 0;
     open(_method: string, _url: string) {}
-    send() {}
+    failSend = false;
+    send() { if (this.failSend) throw new Error('Send failed'); }
     setRequestHeader() {}
-  }
+  };
+}
+
+function makeRuntime() {
+  const FakeRequest = makeRequestClass();
   const context = vm.createContext({ XMLHttpRequest: FakeRequest });
   vm.runInContext(NETWORK_INTERCEPTOR_SCRIPT, context);
   return { FakeRequest, context, queue: context[GLOBAL_NETWORK_KEY] };
@@ -93,4 +98,42 @@ it('discards in-flight CDP requests when the reproduction starts', async () => {
   const result = await call('get_network_requests');
   expect(result.text).toContain('/new');
   expect(result.text).not.toContain('/old');
+});
+
+it('preserves a later CDP interceptor when the SDK unmounts', () => {
+  const Request = makeRequestClass();
+  vi.stubGlobal('XMLHttpRequest', Request);
+  const send = vi.fn();
+  const uninstall = installNetworkInterceptor({ send } as never);
+  const context = vm.createContext({ XMLHttpRequest: Request });
+  vm.runInContext(NETWORK_INTERCEPTOR_SCRIPT, context);
+  uninstall();
+  const request = new Request();
+  request.status = 204;
+  request.open('GET', '/after-unmount');
+  request.send();
+  request.dispatchEvent(new Event('loadend'));
+  expect(context[GLOBAL_NETWORK_KEY]).toMatchObject([{ url: '/after-unmount', status: 204 }]);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('finishes synchronous send failures without swallowing them or leaking listeners', () => {
+  const { FakeRequest, queue } = makeRuntime();
+  vi.stubGlobal('XMLHttpRequest', FakeRequest);
+  const send = vi.fn();
+  const uninstall = installNetworkInterceptor({ send } as never);
+  const request = new FakeRequest();
+  request.open('GET', '/failed');
+  request.failSend = true;
+  expect(() => request.send()).toThrow('Send failed');
+  expect(queue).toMatchObject([{ url: '/failed', error: 'Network error' }]);
+  expect(send.mock.calls[1][0].payload.request.error).toBe('Network error');
+  request.failSend = false;
+  request.open('GET', '/ok');
+  request.send();
+  request.status = 200;
+  request.dispatchEvent(new Event('loadend'));
+  uninstall();
+  expect(queue).toHaveLength(2);
+  expect(send).toHaveBeenCalledTimes(4);
 });
