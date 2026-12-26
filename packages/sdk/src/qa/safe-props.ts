@@ -1,29 +1,33 @@
 import { StyleSheet } from 'react-native';
-
-/**
- * Props serialization for QA reports: keeps what helps a coding agent
- * (primitives, plain data, flattened styles) and drops what doesn't survive
- * JSON or would bloat the report (functions, React elements, children).
- */
+import { isSensitiveKey, REDACTED } from '@mcp-rn-devtools/shared';
 
 const MAX_STRING_LENGTH = 200;
 const MAX_DEPTH = 2;
 const MAX_KEYS = 40;
 
 export function serializeProps(props: Record<string, unknown> | undefined): Record<string, unknown> {
-  if (!props) return {};
-  const out: Record<string, unknown> = {};
-  let keys = 0;
-  for (const [key, value] of Object.entries(props)) {
+  return props ? serializeObject(props, 0) : {};
+}
+
+const SECURE_TEXT_FIELDS = new Set(['value', 'defaultValue', 'text']);
+
+function serializeObject(props: object, depth: number) {
+  const output: Record<string, unknown> = Object.create(null);
+  const secure = Object.getOwnPropertyDescriptor(props, 'secureTextEntry')?.value === true;
+  let count = 0;
+  for (const key of Object.keys(props)) {
     if (key === 'children') continue;
-    if (keys >= MAX_KEYS) {
-      out['…'] = '[more props omitted]';
+    if (count >= MAX_KEYS) {
+      output['…'] = '[more props omitted]';
       break;
     }
-    out[key] = serializeValue(value, 0);
-    keys++;
+    const field = Object.getOwnPropertyDescriptor(props, key);
+    if (!field || !('value' in field)) continue;
+    output[key] = isSensitiveKey(key) || (secure && SECURE_TEXT_FIELDS.has(key))
+      ? REDACTED : serializeValue(field.value, depth);
+    count++;
   }
-  return out;
+  return output;
 }
 
 export function flattenStyle(style: unknown): Record<string, unknown> | null {
@@ -56,17 +60,7 @@ function serializeValue(value: unknown, depth: number): unknown {
     return value.slice(0, 20).map((item) => serializeValue(item, depth + 1));
   }
 
-  const out: Record<string, unknown> = {};
-  let keys = 0;
-  for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
-    if (keys >= MAX_KEYS) {
-      out['…'] = '[more omitted]';
-      break;
-    }
-    out[key] = serializeValue(val, depth + 1);
-    keys++;
-  }
-  return out;
+  return serializeObject(value as object, depth + 1);
 }
 
 function isReactElement(value: unknown): boolean {

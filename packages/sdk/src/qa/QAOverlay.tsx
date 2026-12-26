@@ -259,7 +259,7 @@ function buildPayload(
       selectedName: viewData.hierarchy[level.index]?.name ?? 'Unknown',
       componentStack: (viewData.componentStack ?? '').slice(0, MAX_COMPONENT_STACK),
       props: serializeProps(level.props),
-      style: flattenStyle(level.props?.style),
+      style: flattenStyle(Object.getOwnPropertyDescriptor(level.props, 'style')?.value),
       source: level.source,
     },
     screen: { width: window.width, height: window.height, scale: PixelRatio.get() },
