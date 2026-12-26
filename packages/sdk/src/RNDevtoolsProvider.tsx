@@ -1,12 +1,9 @@
-import React, { useEffect, useRef, useState, type ReactNode } from 'react';
+import React, { useEffect, useRef, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { isDev } from './utils/dev-guard.js';
-import { WSClient } from './bridge/ws-client.js';
-import { installNetworkInterceptor } from './interceptors/network-interceptor.js';
-import { installConsoleInterceptor } from './interceptors/console-interceptor.js';
-import { installErrorInterceptor } from './interceptors/error-interceptor.js';
+import { useDevtoolsClient } from './bridge/use-devtools-client.js';
 import { connectNavigation } from './connectors/navigation-connector.js';
-import { createProfilerCallback } from './connectors/profiler-connector.js';
+import { RNDevtoolsProfiler } from './connectors/profiler-connector.js';
 import { connectStateManager, type StateStore } from './connectors/state-connector.js';
 import { connectAsyncStorage, connectMMKV, type AsyncStorageLike, type MMKVLike } from './connectors/storage-connector.js';
 import type { DevtoolsMiddleware } from './connectors/redux-middleware.js';
@@ -50,46 +47,16 @@ function DevtoolsProviderInner({
   reduxMiddlewares,
   qaOverlay,
 }: RNDevtoolsProviderProps) {
-  const clientRef = useRef<WSClient | null>(null);
   const inspectedViewRef = useRef<View | null>(null);
-  const [connected, setConnected] = useState(false);
+  const context = useDevtoolsClient(port, host);
+  const { client, connected } = context;
 
   useEffect(() => {
-    const client = new WSClient(port, host);
-    clientRef.current = client;
-
-    // Install interceptors
-    const uninstallNetwork = installNetworkInterceptor(client);
-    const uninstallConsole = installConsoleInterceptor(client);
-    const uninstallErrors = installErrorInterceptor(client);
-
-    // Connect
-    client.connect();
-
-    // Poll connected state
-    const interval = setInterval(() => {
-      setConnected(client.connected);
-    }, 1000);
-
-    return () => {
-      clearInterval(interval);
-      uninstallNetwork();
-      uninstallConsole();
-      uninstallErrors();
-      client.disconnect();
-      clientRef.current = null;
-    };
-  }, [port, host]);
-
-  // Navigation connector — the container ref can populate after `connected`
-  // flips (e.g. on reloads), so retry until it shows up.
-  useEffect(() => {
-    const client = clientRef.current;
-    if (!client) return;
+    if (!navigationRef || !connected) return;
 
     let disconnect: (() => void) | undefined;
     const tryConnect = () => {
-      if (!navigationRef?.current) return false;
+      if (!navigationRef.current) return false;
       disconnect = connectNavigation(navigationRef.current, client);
       return true;
     };
@@ -104,65 +71,37 @@ function DevtoolsProviderInner({
       };
     }
     return () => disconnect?.();
-  }, [navigationRef, connected]);
+  }, [client, navigationRef, connected]);
 
-  // State manager connectors
   useEffect(() => {
-    const client = clientRef.current;
-    if (!client || !connected || !stateManagers) return;
+    if (!stateManagers) return;
+    const disconnectors = Object.entries(stateManagers).map(([name, store]) => connectStateManager(store, client, name));
+    return () => disconnectors.forEach((disconnect) => disconnect());
+  }, [client, stateManagers]);
 
-    const disconnectors: Array<() => void> = [];
-    for (const [name, store] of Object.entries(stateManagers)) {
-      disconnectors.push(connectStateManager(store, client, name));
-    }
-    return () => disconnectors.forEach((d) => d());
-  }, [stateManagers, connected]);
-
-  // AsyncStorage connector
   useEffect(() => {
-    const client = clientRef.current;
-    if (!client || !connected || !asyncStorage) return;
+    if (asyncStorage) return connectAsyncStorage(asyncStorage, client);
+  }, [client, asyncStorage]);
 
-    return connectAsyncStorage(asyncStorage, client);
-  }, [asyncStorage, connected]);
-
-  // MMKV connector
   useEffect(() => {
-    const client = clientRef.current;
-    if (!client || !connected || !mmkv) return;
+    if (mmkv) return connectMMKV(mmkv, client);
+  }, [client, mmkv]);
 
-    return connectMMKV(mmkv, client);
-  }, [mmkv, connected]);
-
-  // Redux middleware auto-connect
   useEffect(() => {
-    const client = clientRef.current;
-    if (!client || !connected || !reduxMiddlewares?.length) return;
-
-    for (const mw of reduxMiddlewares) {
-      mw._attachClient(client);
-    }
+    if (!connected || !reduxMiddlewares?.length) return;
+    for (const middleware of reduxMiddlewares) middleware._attachClient(client);
     return () => {
-      for (const mw of reduxMiddlewares) {
-        mw._detachClient();
-      }
+      for (const middleware of reduxMiddlewares) middleware._detachClient();
     };
-  }, [reduxMiddlewares, connected]);
+  }, [client, connected, reduxMiddlewares]);
 
-  // Profiler callback for root-level tracking
-  const profilerCallback = React.useMemo(() => {
-    const client = clientRef.current;
-    if (!client) return undefined;
-    return createProfilerCallback(client);
-  }, [connected]);
-
-  const wrappedChildren = profilerCallback
-    ? React.createElement(React.Profiler, { id: 'Root', onRender: profilerCallback }, children)
-    : children;
+  const wrappedChildren = (
+    <RNDevtoolsProfiler id="Root" client={client}>{children}</RNDevtoolsProfiler>
+  );
 
   if (!qaOverlay) {
     return (
-      <DevtoolsContext.Provider value={{ connected, client: clientRef.current }}>
+      <DevtoolsContext.Provider value={context}>
         {wrappedChildren}
       </DevtoolsContext.Provider>
     );
@@ -171,7 +110,7 @@ function DevtoolsProviderInner({
   // The wrapper View scopes hit-testing to the app's subtree (the renderer
   // needs a real host instance) and keeps the overlay out of its own hit-tests.
   return (
-    <DevtoolsContext.Provider value={{ connected, client: clientRef.current }}>
+    <DevtoolsContext.Provider value={context}>
       <View ref={inspectedViewRef} style={{ flex: 1 }} collapsable={false}>
         {wrappedChildren}
       </View>

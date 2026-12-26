@@ -18,6 +18,7 @@ export default defineConfig({
   ],
   test: {
     globals: true,
+    alias: { 'react-native': path.resolve(__dirname, 'packages/sdk/test/react-native.ts') },
     include: ['packages/*/test/**/*.test.ts'],
     // Servers created without an explicit stateDir must never touch the real instance registry
     env: { MCP_RN_STATE_DIR: path.join(tmpdir(), 'mcp-rn-devtools-test-registry') },

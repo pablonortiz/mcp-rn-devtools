@@ -10,6 +10,7 @@ export class WSClient {
   private ws: WebSocket | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private handlers: MessageHandler[] = [];
+  private connectionListeners = new Set<() => void>();
   private host: string;
   private port: number;
   private _connected = false;
@@ -21,6 +22,15 @@ export class WSClient {
 
   get connected(): boolean {
     return this._connected;
+  }
+
+  onConnectionChange = (listener: () => void) => {
+    this.connectionListeners.add(listener);
+    return () => { this.connectionListeners.delete(listener); };
+  };
+
+  private notifyConnectionChange() {
+    for (const listener of this.connectionListeners) listener();
   }
 
   connect(): void {
@@ -39,7 +49,6 @@ export class WSClient {
         this._connected = true;
         this.stopReconnect();
 
-        // Send handshake
         this.send({
           type: 'handshake',
           payload: {
@@ -49,6 +58,7 @@ export class WSClient {
           timestamp: Date.now(),
           id: uuid(),
         });
+        this.notifyConnectionChange();
       };
 
       ws.onmessage = (event) => {
@@ -81,6 +91,7 @@ export class WSClient {
         this._connected = false;
         this.ws = null;
         this.scheduleReconnect();
+        this.notifyConnectionChange();
       };
 
       ws.onerror = () => {
@@ -115,6 +126,7 @@ export class WSClient {
     this.ws = null;
     this._connected = false;
     socket?.close();
+    this.notifyConnectionChange();
   }
 
   private scheduleReconnect(): void {

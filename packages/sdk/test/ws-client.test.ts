@@ -1,17 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { FakeSocket } from './fake-socket.js';
 import { WSClient } from '../src/bridge/ws-client.js';
 import { version } from '../package.json';
 
 vi.mock('../src/utils/platform.js', () => ({ getAppId: () => 'com.example.app', getDefaultHost: () => 'localhost' }));
-
-class FakeSocket {
-  static sockets: FakeSocket[] = [];
-  send = vi.fn();
-  close = vi.fn();
-  onopen = () => {};
-  onclose = () => {};
-  constructor() { FakeSocket.sockets.push(this); }
-}
 
 beforeEach(() => {
   vi.useFakeTimers();
