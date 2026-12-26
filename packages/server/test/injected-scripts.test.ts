@@ -14,6 +14,9 @@ function hermesLikeContext(withXhr = true): vm.Context {
       XMLHttpRequest.prototype.setRequestHeader = function() {};
       XMLHttpRequest.prototype.send = function() {};
       XMLHttpRequest.prototype.addEventListener = function(event, fn) { (this.listeners[event] = this.listeners[event] || []).push(fn); };
+      XMLHttpRequest.prototype.removeEventListener = function(event, listener) {
+        this.listeners[event] = this.listeners[event].filter(function(callback) { return callback !== listener; });
+      };
       XMLHttpRequest.prototype.getAllResponseHeaders = function() { return 'content-type: application/json\\r\\nx-req: 1\\r\\n'; };
       XMLHttpRequest.prototype.fire = function(event) { var self = this; (this.listeners[event] || []).forEach(function(fn) { fn.call(self); }); };
       `,
@@ -43,6 +46,7 @@ describe('scripts injected through Runtime.evaluate', () => {
       context,
     );
 
+    expect(vm.runInContext('Object.values(xhr.listeners).flat().length', context)).toBe(0);
     const drained = JSON.parse(vm.runInContext(DRAIN_SCRIPT, context) as string);
     expect(drained).toHaveLength(1);
     expect(drained[0]).toMatchObject({
