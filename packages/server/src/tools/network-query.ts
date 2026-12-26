@@ -1,10 +1,11 @@
+import { entryLimit } from './entry-limit.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import type { ConnectionManager } from '../managers/connection-manager.js';
 import type { NetworkQuery } from '../managers/network-manager.js';
 
 export const networkFilters = {
-  limit: z.number().int().positive().default(50).describe('Newest matching requests to return'),
+  limit: entryLimit.default(50).describe('Newest matching requests to return'),
   since: z.number().optional().describe('Minimum request start time on the device (ms)'),
   search: z.string().optional().describe('Case-insensitive URL substring'),
   method: z.string().trim().min(1).optional().describe('Exact HTTP method, case-insensitive'),

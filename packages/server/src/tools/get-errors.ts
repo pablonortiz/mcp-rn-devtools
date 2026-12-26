@@ -1,3 +1,4 @@
+import { entryLimit } from './entry-limit.js';
 import { z } from 'zod';
 import type { ToolRegistrar } from './registrar.js';
 import type { ConnectionManager } from '../managers/connection-manager.js';
@@ -8,7 +9,7 @@ export function registerGetErrors(server: ToolRegistrar, cm: ConnectionManager):
     'get_errors',
     'Get JavaScript errors and exceptions from the running React Native app. Includes RedBox errors captured via console.error.',
     {
-      limit: z.number().int().positive().optional().default(50).describe('Max number of entries to return'),
+      limit: entryLimit.optional().default(50).describe('Max number of entries to return'),
       since: z.number().optional().describe('Only return entries after this timestamp (ms)'),
       search: z.string().optional().describe('Search string to filter error messages'),
       full: z.boolean().optional().default(false).describe(FULL_PARAM_DESCRIPTION),

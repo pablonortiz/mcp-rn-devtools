@@ -1,3 +1,4 @@
+import { entryLimit } from './entry-limit.js';
 import { z } from 'zod';
 import type { ToolRegistrar } from './registrar.js';
 import type { ConnectionManager } from '../managers/connection-manager.js';
@@ -10,7 +11,7 @@ export function registerGetConsoleLogs(server: ToolRegistrar, cm: ConnectionMana
     {
       level: z.enum(['log', 'info', 'debug']).optional().describe('Filter by log level'),
       search: z.string().optional().describe('Search string to filter messages'),
-      limit: z.number().int().positive().optional().default(50).describe('Max number of entries to return'),
+      limit: entryLimit.optional().default(50).describe('Max number of entries to return'),
       since: z.number().optional().describe('Only return entries after this timestamp (ms)'),
       full: z.boolean().optional().default(false).describe(FULL_PARAM_DESCRIPTION),
     },

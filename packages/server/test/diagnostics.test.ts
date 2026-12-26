@@ -55,3 +55,11 @@ it('reads the same console event on another device after an explicit switch', as
   manager.logManager.addFromCDP(entry);
   expect(manager.logManager.count).toBe(1);
 });
+
+it('accepts decimal limit strings while rejecting non-integer and non-numeric values', async () => {
+  const { call } = await setupClient();
+  expect((await call('get_warnings', { limit: '30' })).error).toBe(false);
+  for (const limit of [true, false, null, 0, -1, 1.5, '2e3', '3.5', '5 requests']) {
+    expect((await call('get_warnings', { limit })).error).toBe(true);
+  }
+});

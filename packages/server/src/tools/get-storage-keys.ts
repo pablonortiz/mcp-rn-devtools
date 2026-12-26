@@ -1,3 +1,4 @@
+import { entryLimit } from './entry-limit.js';
 import { redactBody } from '../utils/redact.js';
 import { z } from 'zod';
 import type { ToolRegistrar } from './registrar.js';
@@ -19,7 +20,7 @@ export function registerGetStorageKeys(
         .default('async-storage')
         .describe('Storage backend to query'),
       search: z.string().optional().describe('Filter keys containing this string'),
-      limit: z.number().int().positive().optional().default(100).describe('Max number of keys to return'),
+      limit: entryLimit.optional().default(100).describe('Max number of keys to return'),
     },
     { readOnlyHint: true },
     async ({ backend, search, limit }) => {

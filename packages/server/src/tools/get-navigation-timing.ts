@@ -1,3 +1,4 @@
+import { entryLimit } from './entry-limit.js';
 import { z } from 'zod';
 import type { ToolRegistrar } from './registrar.js';
 import type { ConnectionManager } from '../managers/connection-manager.js';
@@ -8,7 +9,7 @@ export function registerGetNavigationTiming(server: ToolRegistrar, cm: Connectio
     'Get elapsed time between route changes, including time spent on the previous screen. Requires mcp-rn-devtools-sdk with navigationRef.',
     {
       route: z.string().optional().describe('Filter transitions involving this route name'),
-      limit: z.number().int().positive().optional().describe('Max transitions to return'),
+      limit: entryLimit.optional().describe('Max transitions to return'),
       since: z.number().optional().describe('Only return transitions after this timestamp (ms)'),
       slow_threshold: z.number().optional().describe('Minimum interval between routes (ms)'),
       summary: z.boolean().optional().default(false).describe('Return per-route aggregate summary'),

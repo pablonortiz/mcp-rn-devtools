@@ -1,3 +1,4 @@
+import { entryLimit } from './entry-limit.js';
 import { z } from 'zod';
 import type { ToolRegistrar } from './registrar.js';
 import type { ConnectionManager } from '../managers/connection-manager.js';
@@ -10,7 +11,7 @@ export function registerGetRenderProfile(server: ToolRegistrar, cm: ConnectionMa
       component: z.string().optional().describe('Filter by component name'),
       slow_only: z.boolean().optional().default(false).describe('Only show slow renders'),
       threshold: z.number().optional().default(16).describe('Slow render threshold in ms (default 16)'),
-      limit: z.number().int().positive().optional().describe('Max entries to return'),
+      limit: entryLimit.optional().describe('Max entries to return'),
       since: z.number().optional().describe('Only return entries after this timestamp (ms)'),
       summary: z.boolean().optional().default(false).describe('Return per-component aggregate summary'),
     },

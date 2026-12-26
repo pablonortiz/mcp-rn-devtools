@@ -1,3 +1,4 @@
+import { entryLimit } from './entry-limit.js';
 import { z } from 'zod';
 import type { ToolRegistrar } from './registrar.js';
 import type { ConnectionManager } from '../managers/connection-manager.js';
@@ -13,7 +14,7 @@ export function registerGetActionLog(server: ToolRegistrar, cm: ConnectionManage
       action_type: z.string().optional().describe('Filter by action type (partial match)'),
       store_name: z.string().optional().describe('Filter by store name'),
       search: z.string().optional().describe('Search in action types and changed keys'),
-      limit: z.number().int().positive().optional().describe('Max entries to return'),
+      limit: entryLimit.optional().describe('Max entries to return'),
       since: z.number().optional().describe('Only return entries after this timestamp (ms)'),
       summary: z.boolean().optional().default(false).describe('Return per-action-type aggregate summary'),
     },
