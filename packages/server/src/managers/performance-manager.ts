@@ -1,9 +1,11 @@
 import type { HeapUsage, HeapSnapshotSummary, CPUProfileFunction } from '@mcp-rn-devtools/shared';
 import type { CDPConnection } from '../cdp/connection.js';
+import { evaluateByValue } from '../cdp/evaluate.js';
 import { logger } from '../utils/logger.js';
 
 export class PerformanceManager {
   private profiling = false;
+  private takingSnapshot = false;
 
   // Note: Debugger.enable is called globally by ConnectionManager at connect time.
   // Hermes transitions from RunningDetached → Running, enabling HeapProfiler,
@@ -18,6 +20,8 @@ export class PerformanceManager {
   }
 
   async takeHeapSnapshot(cdp: CDPConnection): Promise<HeapSnapshotSummary> {
+    if (this.takingSnapshot) throw new Error('Heap snapshot already in progress');
+    this.takingSnapshot = true;
     const chunks: string[] = [];
 
     const chunkHandler = (params: Record<string, unknown>) => {
@@ -33,6 +37,7 @@ export class PerformanceManager {
       const raw = chunks.join('');
       return this.summarizeSnapshot(raw);
     } finally {
+      this.takingSnapshot = false;
       cdp.removeListener('HeapProfiler.addHeapSnapshotChunk', chunkHandler);
     }
   }
@@ -43,20 +48,22 @@ export class PerformanceManager {
     }
 
     this.profiling = true;
+    let enabled = false;
     try {
       await cdp.send('Profiler.enable');
+      enabled = true;
       await cdp.send('Profiler.start');
 
       await new Promise((resolve) => setTimeout(resolve, durationMs));
 
       const response = await cdp.send('Profiler.stop');
-      await cdp.send('Profiler.disable');
 
       const profile = response.profile as Record<string, unknown> | undefined;
       if (!profile) return [];
 
       return this.extractHotFunctions(profile);
     } finally {
+      if (enabled) await cdp.send('Profiler.disable').catch((error) => logger.debug('Profiler cleanup failed', error.message));
       this.profiling = false;
     }
   }
@@ -64,27 +71,11 @@ export class PerformanceManager {
   async forceGC(cdp: CDPConnection): Promise<{ before: HeapUsage; after: HeapUsage }> {
     const before = await this.getHeapUsage(cdp);
 
-    // Try HeapProfiler.collectGarbage with debugger attached.
-    // Falls back to Runtime.evaluate gc() for Hermes environments
-    // where even Debugger.enable doesn't help.
-    let gcSucceeded = false;
     try {
       await cdp.send('HeapProfiler.collectGarbage');
-      gcSucceeded = true;
-    } catch (e) {
-      logger.debug('HeapProfiler.collectGarbage failed, trying gc() fallback', (e as Error).message);
-    }
-
-    if (!gcSucceeded) {
-      // Hermes exposes a global gc() in debug builds
-      try {
-        await cdp.send('Runtime.evaluate', {
-          expression: '(typeof gc !== "undefined" ? gc() : undefined)',
-          returnByValue: true,
-        });
-      } catch {
-        logger.debug('gc() fallback also failed');
-      }
+    } catch {
+      const collected = await evaluateByValue(cdp, 'typeof gc === "function" && (gc(), true)');
+      if (collected !== true) throw new Error('Garbage collection unavailable in this runtime');
     }
 
     // Small delay to let GC settle
@@ -100,12 +91,11 @@ export class PerformanceManager {
       const strings = snapshot.strings as string[] | undefined;
       const nodeFields = snapshot.snapshot?.meta?.node_fields as string[] | undefined;
 
-      if (!nodes || !strings || !nodeFields) {
-        return { totalSize: 0, totalObjects: 0, topRetainers: [] };
+      if (!nodes || !strings || !nodeFields?.length || nodes.length % nodeFields.length) {
+        throw new Error('Invalid heap snapshot structure');
       }
 
       const fieldCount = nodeFields.length;
-      const _typeIdx = nodeFields.indexOf('type');
       const nameIdx = nodeFields.indexOf('name');
       const selfSizeIdx = nodeFields.indexOf('self_size');
 
@@ -138,8 +128,7 @@ export class PerformanceManager {
 
       return { totalSize, totalObjects, topRetainers };
     } catch (e) {
-      logger.warn('Failed to parse heap snapshot', e);
-      return { totalSize: 0, totalObjects: 0, topRetainers: [] };
+      throw new Error('Invalid or incomplete heap snapshot', { cause: e });
     }
   }
 
@@ -167,35 +156,24 @@ export class PerformanceManager {
       }
     }
 
-    const functions: CPUProfileFunction[] = [];
+    const functions = new Map<string, CPUProfileFunction>();
     for (const node of nodes) {
-      const selfTime = selfTimeMap.get(node.id) ?? 0;
+      const micros = selfTimeMap.get(node.id) ?? 0;
+      if (micros <= 0) continue;
       const { functionName, url, lineNumber } = node.callFrame;
-
-      if (selfTime > 0 && functionName) {
-        functions.push({
-          functionName,
-          url: url || '(native)',
-          lineNumber,
-          selfTime: Math.round(selfTime / 1000), // microseconds to ms
-          totalTime: 0, // approximate — would need tree traversal
-        });
-      }
+      const key = `${functionName}@${url}:${lineNumber}`;
+      const existing = functions.get(key);
+      if (existing) existing.selfTime += micros / 1000;
+      else functions.set(key, {
+        functionName: functionName || '<anonymous>',
+        url: url || '(native)',
+        lineNumber,
+        selfTime: micros / 1000,
+        totalTime: 0,
+      });
     }
 
-    // Deduplicate by function name + url
-    const deduped = new Map<string, CPUProfileFunction>();
-    for (const fn of functions) {
-      const key = `${fn.functionName}@${fn.url}:${fn.lineNumber}`;
-      const existing = deduped.get(key);
-      if (existing) {
-        existing.selfTime += fn.selfTime;
-      } else {
-        deduped.set(key, { ...fn });
-      }
-    }
-
-    return Array.from(deduped.values())
+    return Array.from(functions.values())
       .sort((a, b) => b.selfTime - a.selfTime)
       .slice(0, 30);
   }

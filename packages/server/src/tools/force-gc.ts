@@ -42,6 +42,7 @@ export function registerForceGC(server: ToolRegistrar, cm: ConnectionManager): v
         };
       } catch (e) {
         return {
+          isError: true,
           content: [
             {
               type: 'text',

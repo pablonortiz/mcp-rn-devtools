@@ -1,3 +1,4 @@
+import { redactText } from '../utils/redact.js';
 import { z } from 'zod';
 import type { ToolRegistrar } from './registrar.js';
 import type { ConnectionManager } from '../managers/connection-manager.js';
@@ -46,8 +47,8 @@ export function registerGetCPUProfile(server: ToolRegistrar, cm: ConnectionManag
           `CPU Profile (${cappedDuration}ms) — Top functions by self time:`,
           '',
           ...functions.map((fn, i) => {
-            const loc = fn.url !== '(native)' ? ` (${fn.url}:${fn.lineNumber})` : ' (native)';
-            return `  ${i + 1}. ${fn.functionName} — ${fn.selfTime}ms${loc}`;
+            const loc = fn.url !== '(native)' ? ` (${redactText(fn.url)}:${fn.lineNumber})` : ' (native)';
+            return `  ${i + 1}. ${fn.functionName} — ${Number(fn.selfTime.toFixed(3))}ms${loc}`;
           }),
         ];
 
@@ -56,6 +57,7 @@ export function registerGetCPUProfile(server: ToolRegistrar, cm: ConnectionManag
         };
       } catch (e) {
         return {
+          isError: true,
           content: [
             {
               type: 'text',

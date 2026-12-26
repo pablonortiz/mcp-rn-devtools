@@ -38,26 +38,15 @@ export class RenderManager {
     return entries;
   }
 
-  getSummary(options?: {
-    component?: string;
-    since?: number;
-  }): Array<{
+  getSummary(options?: Parameters<RenderManager['getRenders']>[0]): Array<{
     component: string;
     renderCount: number;
     avgDuration: number;
     totalDuration: number;
     slowRenders: number;
   }> {
-    let entries = [...this.buffer];
-
-    if (options?.since) {
-      entries = entries.filter((e) => e.timestamp >= options.since!);
-    }
-    if (options?.component) {
-      const c = options.component.toLowerCase();
-      entries = entries.filter((e) => e.component.toLowerCase().includes(c));
-    }
-
+    const entries = this.getRenders(options);
+    const threshold = options?.threshold ?? RENDER_PROFILE_SLOW_THRESHOLD_MS;
     const map = new Map<string, { total: number; count: number; slow: number }>();
 
     for (const entry of entries) {
@@ -65,12 +54,12 @@ export class RenderManager {
       if (existing) {
         existing.total += entry.actualDuration;
         existing.count++;
-        if (entry.actualDuration > RENDER_PROFILE_SLOW_THRESHOLD_MS) existing.slow++;
+        if (entry.actualDuration > threshold) existing.slow++;
       } else {
         map.set(entry.component, {
           total: entry.actualDuration,
           count: 1,
-          slow: entry.actualDuration > RENDER_PROFILE_SLOW_THRESHOLD_MS ? 1 : 0,
+          slow: entry.actualDuration > threshold ? 1 : 0,
         });
       }
     }

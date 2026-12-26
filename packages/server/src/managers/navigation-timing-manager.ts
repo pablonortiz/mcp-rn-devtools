@@ -18,9 +18,10 @@ export class NavigationTimingManager {
 
   recordNavigation(state: NavigationState): void {
     const currentRoute = state.currentRoute.name;
+    if (currentRoute === this.lastRoute) return;
     const now = Date.now();
 
-    if (this.lastRoute && this.lastRoute !== currentRoute) {
+    if (this.lastRoute) {
       const duration = now - this.lastTransitionTime;
 
       this.buffer.push({
@@ -69,7 +70,7 @@ export class NavigationTimingManager {
     return entries;
   }
 
-  getSummary(): Array<{
+  getSummary(transitions = this.buffer): Array<{
     route: string;
     avgMountTime: number;
     visits: number;
@@ -78,14 +79,14 @@ export class NavigationTimingManager {
     // Group by toRoute (destination)
     const map = new Map<string, { total: number; count: number; max: number }>();
 
-    for (const t of this.buffer) {
-      const existing = map.get(t.toRoute);
+    for (const transition of transitions) {
+      const existing = map.get(transition.toRoute);
       if (existing) {
-        existing.total += t.duration;
+        existing.total += transition.duration;
         existing.count++;
-        existing.max = Math.max(existing.max, t.duration);
+        existing.max = Math.max(existing.max, transition.duration);
       } else {
-        map.set(t.toRoute, { total: t.duration, count: 1, max: t.duration });
+        map.set(transition.toRoute, { total: transition.duration, count: 1, max: transition.duration });
       }
     }
 

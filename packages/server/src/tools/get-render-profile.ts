@@ -10,7 +10,7 @@ export function registerGetRenderProfile(server: ToolRegistrar, cm: ConnectionMa
       component: z.string().optional().describe('Filter by component name'),
       slow_only: z.boolean().optional().default(false).describe('Only show slow renders'),
       threshold: z.number().optional().default(16).describe('Slow render threshold in ms (default 16)'),
-      limit: z.number().optional().default(50).describe('Max entries to return'),
+      limit: z.number().int().positive().optional().describe('Max entries to return'),
       since: z.number().optional().describe('Only return entries after this timestamp (ms)'),
       summary: z.boolean().optional().default(false).describe('Return per-component aggregate summary'),
     },
@@ -28,7 +28,7 @@ export function registerGetRenderProfile(server: ToolRegistrar, cm: ConnectionMa
       }
 
       if (summary) {
-        const stats = cm.renderManager.getSummary({ component, since });
+        const stats = cm.renderManager.getSummary({ component, since, slowOnly: slow_only, threshold, limit });
 
         if (stats.length === 0) {
           return {
@@ -51,7 +51,7 @@ export function registerGetRenderProfile(server: ToolRegistrar, cm: ConnectionMa
         component,
         slowOnly: slow_only,
         threshold,
-        limit,
+        limit: limit ?? 50,
         since,
       });
 

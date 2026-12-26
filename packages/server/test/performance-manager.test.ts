@@ -73,6 +73,7 @@ describe('PerformanceManager', () => {
         if (method === 'HeapProfiler.collectGarbage') {
           throw new Error('RunningDetached, expected paused or running');
         }
+        if (method === 'Runtime.evaluate') return { result: { type: 'boolean', value: true } };
         return {};
       });
 

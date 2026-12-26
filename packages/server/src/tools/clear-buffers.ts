@@ -2,12 +2,12 @@ import { z } from 'zod';
 import type { ToolRegistrar } from './registrar.js';
 import type { ConnectionManager } from '../managers/connection-manager.js';
 
-const BUFFERS = ['logs', 'errors', 'network', 'actions', 'state', 'renders'] as const;
+const BUFFERS = ['logs', 'errors', 'network', 'actions', 'state', 'renders', 'navigation'] as const;
 
 export function registerClearBuffers(server: ToolRegistrar, cm: ConnectionManager): void {
   server.tool(
     'clear_buffers',
-    'Clear captured data buffers (logs, errors, network, actions, state, renders). Call before reproducing a bug so subsequent reads contain only fresh data.',
+    'Clear captured data buffers (logs, errors, network, actions, state, renders, navigation). Call before reproducing a bug so subsequent reads contain only fresh data.',
     {
       buffers: z
         .array(z.enum(BUFFERS))
@@ -36,6 +36,9 @@ export function registerClearBuffers(server: ToolRegistrar, cm: ConnectionManage
             break;
           case 'state':
             cm.stateManager.clear();
+            break;
+          case 'navigation':
+            cm.navigationTimingManager.clear();
             break;
           case 'renders':
             cm.renderManager.clear();

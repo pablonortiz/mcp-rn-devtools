@@ -1,10 +1,11 @@
+import { redactText } from '../utils/redact.js';
 import type { ToolRegistrar } from './registrar.js';
 import type { ConnectionManager } from '../managers/connection-manager.js';
 
 export function registerTakeHeapSnapshot(server: ToolRegistrar, cm: ConnectionManager): void {
   server.tool(
     'take_heap_snapshot',
-    'Take a heap snapshot and return a summary with top memory retainers. This may take a few seconds.',
+    'Take a heap snapshot and return a summary with largest groups by shallow size. This may take a few seconds.',
     {},
     { readOnlyHint: true },
     async () => {
@@ -28,10 +29,10 @@ export function registerTakeHeapSnapshot(server: ToolRegistrar, cm: ConnectionMa
           `Total size: ${totalMB} MB`,
           `Total objects: ${summary.totalObjects.toLocaleString()}`,
           '',
-          'Top retainers by size:',
+          'Top groups by shallow size:',
           ...summary.topRetainers.map((r, i) => {
             const sizeMB = (r.size / (1024 * 1024)).toFixed(3);
-            return `  ${i + 1}. ${r.name} — ${sizeMB} MB (${r.count} objects)`;
+            return `  ${i + 1}. ${redactText(r.name)} — ${sizeMB} MB (${r.count} objects)`;
           }),
         ];
 
@@ -44,6 +45,7 @@ export function registerTakeHeapSnapshot(server: ToolRegistrar, cm: ConnectionMa
         };
       } catch (e) {
         return {
+          isError: true,
           content: [
             {
               type: 'text',

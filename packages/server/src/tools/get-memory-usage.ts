@@ -37,6 +37,7 @@ export function registerGetMemoryUsage(server: ToolRegistrar, cm: ConnectionMana
         };
       } catch (e) {
         return {
+          isError: true,
           content: [
             {
               type: 'text',

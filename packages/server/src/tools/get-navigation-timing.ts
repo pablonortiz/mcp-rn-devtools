@@ -5,12 +5,12 @@ import type { ConnectionManager } from '../managers/connection-manager.js';
 export function registerGetNavigationTiming(server: ToolRegistrar, cm: ConnectionManager): void {
   server.tool(
     'get_navigation_timing',
-    'Get navigation transition timing data — how long each screen transition takes. Requires mcp-rn-devtools-sdk with navigationRef.',
+    'Get elapsed time between route changes, including time spent on the previous screen. Requires mcp-rn-devtools-sdk with navigationRef.',
     {
       route: z.string().optional().describe('Filter transitions involving this route name'),
-      limit: z.number().optional().default(50).describe('Max transitions to return'),
+      limit: z.number().int().positive().optional().describe('Max transitions to return'),
       since: z.number().optional().describe('Only return transitions after this timestamp (ms)'),
-      slow_threshold: z.number().optional().describe('Only show transitions slower than this (ms)'),
+      slow_threshold: z.number().optional().describe('Minimum interval between routes (ms)'),
       summary: z.boolean().optional().default(false).describe('Return per-route aggregate summary'),
     },
     { readOnlyHint: true },
@@ -26,8 +26,15 @@ export function registerGetNavigationTiming(server: ToolRegistrar, cm: Connectio
         };
       }
 
+      const transitions = cm.navigationTimingManager.getTransitions({
+        route,
+        limit: limit ?? (summary ? undefined : 50),
+        since,
+        slow_threshold,
+      });
+
       if (summary) {
-        const stats = cm.navigationTimingManager.getSummary();
+        const stats = cm.navigationTimingManager.getSummary(transitions);
 
         if (stats.length === 0) {
           return {
@@ -36,22 +43,15 @@ export function registerGetNavigationTiming(server: ToolRegistrar, cm: Connectio
         }
 
         const lines = [
-          'Navigation Timing Summary (sorted by avg mount time):',
+          'Navigation Timing Summary (average interval before entering each route):',
           '',
           ...stats.map((s, i) =>
-            `  ${i + 1}. ${s.route} — avg ${s.avgMountTime}ms, ${s.visits} visit(s), slowest ${s.slowest}ms`,
+            `  ${i + 1}. ${s.route} — avg ${s.avgMountTime}ms, ${s.visits} visit(s), longest ${s.slowest}ms`,
           ),
         ];
 
         return { content: [{ type: 'text', text: lines.join('\n') }] };
       }
-
-      const transitions = cm.navigationTimingManager.getTransitions({
-        route,
-        limit,
-        since,
-        slow_threshold,
-      });
 
       if (transitions.length === 0) {
         return {
