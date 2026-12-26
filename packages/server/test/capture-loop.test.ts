@@ -87,3 +87,12 @@ it('shows a clipped body by default and the entire captured body with full=true'
   expect((await call('get_network_requests', { verbose: true })).text).not.toContain('tail');
   expect((await call('get_network_requests', { verbose: true, full: true })).text).toContain('tail');
 });
+
+it('keeps late SDK completions from repopulating a cleared capture', async () => {
+  const { call, manager } = await setupClient();
+  const pending = { id: 'old', url: '/old', method: 'GET', status: null, startTime: 1 };
+  manager.networkManager.addFromSDK(pending);
+  await call('clear_buffers', { buffers: ['network'] });
+  manager.networkManager.addFromSDK({ ...pending, status: 200, endTime: 3 });
+  expect(manager.networkManager.totalCount).toBe(0);
+});

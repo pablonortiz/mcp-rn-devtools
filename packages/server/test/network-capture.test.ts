@@ -1,3 +1,5 @@
+import { setupClient } from './helpers/mcp.js';
+import { healthyAppResponses } from './helpers/fake-rn.js';
 import vm from 'node:vm';
 import { expect, it, vi, afterEach } from 'vitest';
 import { GLOBAL_NETWORK_KEY, NETWORK_BUFFER_SIZE } from '@mcp-rn-devtools/shared';
@@ -15,7 +17,7 @@ function makeRuntime() {
   }
   const context = vm.createContext({ XMLHttpRequest: FakeRequest });
   vm.runInContext(NETWORK_INTERCEPTOR_SCRIPT, context);
-  return { FakeRequest, queue: context[GLOBAL_NETWORK_KEY] };
+  return { FakeRequest, context, queue: context[GLOBAL_NETWORK_KEY] };
 }
 
 it.each(['timeout', 'error', 'abort'])('records %s once even when the XHR is reused', (event) => {
@@ -72,4 +74,23 @@ it('updates a pending SDK request in place and ignores repeat completions', () =
   expect(manager.totalCount).toBe(1);
   expect(manager.failedCount).toBe(1);
   expect(manager.getRequests({ statusFilter: 'success' })).toHaveLength(0);
+});
+
+it('discards in-flight CDP requests when the reproduction starts', async () => {
+  const { FakeRequest, context } = makeRuntime();
+  const { call } = await setupClient({
+    respond: (expression) => expression.includes('__RN_DEVTOOLS_NETWORK__')
+      ? vm.runInContext(expression, context) : healthyAppResponses(expression),
+  });
+  const xhr = new FakeRequest();
+  xhr.open('GET', '/old');
+  xhr.send();
+  await call('clear_buffers', { buffers: ['network'] });
+  xhr.dispatchEvent(new Event('loadend'));
+  xhr.open('GET', '/new');
+  xhr.send();
+  xhr.dispatchEvent(new Event('loadend'));
+  const result = await call('get_network_requests');
+  expect(result.text).toContain('/new');
+  expect(result.text).not.toContain('/old');
 });

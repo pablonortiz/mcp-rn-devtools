@@ -46,6 +46,7 @@ export const NETWORK_INTERCEPTOR_SCRIPT = `
     if (this._devtools) {
       this._devtools.requestBody = typeof body === 'string' ? body.substring(0, 4096) : null;
       var entry = this._devtools;
+      var queue = g.${GLOBAL_NETWORK_KEY};
       function failed() { entry.error = 'Network error'; }
       function timedOut() { entry.error = 'Timeout'; }
       function aborted() { entry.error = 'Aborted'; }
@@ -54,6 +55,7 @@ export const NETWORK_INTERCEPTOR_SCRIPT = `
         this.removeEventListener('error', failed);
         this.removeEventListener('timeout', timedOut);
         this.removeEventListener('abort', aborted);
+        if (g.${GLOBAL_NETWORK_KEY} !== queue) return;
         entry.status = entry.error ? null : this.status;
         entry.endTime = Date.now();
         entry.duration = entry.endTime - entry.startTime;
@@ -72,7 +74,6 @@ export const NETWORK_INTERCEPTOR_SCRIPT = `
             entry.responseBody = typeof this.responseText === 'string' ? this.responseText.substring(0, 4096) : null;
           }
         } catch(e) {}
-        var queue = g.${GLOBAL_NETWORK_KEY};
         if (queue.length >= ${NETWORK_BUFFER_SIZE}) queue.shift();
         queue.push(entry);
       }
@@ -97,6 +98,16 @@ export const DRAIN_SCRIPT = `
 })()
 `;
 
+const RESET_SCRIPT = `
+(function() {
+  var g = (typeof globalThis !== 'undefined' ? globalThis : this);
+  var arr = g.${GLOBAL_NETWORK_KEY};
+  if (arr) arr.splice(0, arr.length);
+  g.${GLOBAL_NETWORK_KEY} = [];
+  return true;
+})()
+`;
+
 export interface NetworkQuery {
   limit?: number;
   since?: number;
@@ -109,6 +120,7 @@ export interface NetworkQuery {
 export class NetworkManager {
   private buffer: NetworkRequest[] = [];
   private sdkRequests = new Map<string, NetworkRequest>();
+  private discarded = new Set<string>();
   private generation = 0;
   private polling = false;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -121,6 +133,7 @@ export class NetworkManager {
   }
 
   addFromSDK(request: Omit<NetworkRequest, 'source'>): void {
+    if (this.discarded.has(request.id)) return;
     const existing = this.sdkRequests.get(request.id);
     if (existing) {
       if (existing.status === null && !existing.error && existing.endTime == null) Object.assign(existing, request);
@@ -212,6 +225,16 @@ export class NetworkManager {
     this.generation++;
     this.stopPolling();
     this._interceptorInstalled = false;
+  }
+
+  async resetCapture(cdp: CDPConnection): Promise<void> {
+    for (const request of this.sdkRequests.values()) {
+      if (request.status !== null || request.error || request.endTime != null) continue;
+      this.discarded.add(request.id);
+      if (this.discarded.size > NETWORK_BUFFER_SIZE) this.discarded.delete(this.discarded.values().next().value!);
+    }
+    this.clear();
+    if (this._interceptorInstalled && cdp.connected) await evaluateByValue(cdp, RESET_SCRIPT);
   }
 
   clear(): void {
