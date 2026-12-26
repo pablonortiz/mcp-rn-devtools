@@ -32,14 +32,18 @@ it('ignores SDK data from a different app and resumes when that app is selected'
   expect(manager.logManager.count).toBe(0);
 });
 
-it('resolves pending navigation reads on SDK disconnect instead of leaking callbacks', async () => {
+it('releases all pending SDK reads on disconnect', async () => {
   const { stack, manager } = await setupClient();
   const socket = await connectApp(stack.sdkBridge.port, 'com.example.app');
   await waitFor(() => manager.sdkConnected);
-  const navigation = stack.sdkBridge.getNavigationState(3000);
+  const bridge = stack.sdkBridge;
+  const reads = Promise.all([
+    bridge.getNavigationState(), bridge.getAppState(), bridge.getStorageKeys('async-storage'),
+    bridge.getStorageValue('mmkv', 'cart'),
+  ]);
   socket.close();
   const fallback = new Promise((resolve) => setTimeout(() => resolve('still waiting'), 300));
-  expect(await Promise.race([navigation, fallback])).toBeNull();
+  expect(await Promise.race([reads, fallback])).toEqual([null, null, null, null]);
 });
 
 it('does not replace a working SDK client with a socket that never handshakes', async () => {
@@ -66,4 +70,16 @@ it('waits for fresh navigation even when a route was cached', async () => {
   const next = stack.sdkBridge.getNavigationState(500);
   report('Latest');
   expect((await next)?.currentRoute.name).toBe('Latest');
+});
+
+it('does not return an unrelated route update on navigation timeout', async () => {
+  const { manager, stack } = await setupClient();
+  const socket = await connectApp(stack.sdkBridge.port, 'com.example.app');
+  await waitFor(() => manager.sdkConnected);
+  const pending = stack.sdkBridge.getNavigationState(100);
+  socket.send(JSON.stringify({
+    type: 'navigation:state',
+    payload: { state: { currentRoute: { name: 'Earlier' }, stack: [], index: 0 }, requestId: null },
+  }));
+  expect(await pending).toBeNull();
 });

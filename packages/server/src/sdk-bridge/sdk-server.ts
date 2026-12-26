@@ -16,6 +16,7 @@ import type {
   ReduxActionMessage,
 } from '@mcp-rn-devtools/shared';
 import type { ConnectionManager } from '../managers/connection-manager.js';
+import { PendingRequests } from '../managers/pending-requests.js';
 import { logger } from '../utils/logger.js';
 import { SERVER_VERSION } from '../utils/version.js';
 
@@ -27,8 +28,7 @@ export class SDKBridgeServer extends EventEmitter {
   private wss: WebSocketServer | null = null;
   private client: WebSocket | null = null;
   private _connectedApp: string | null = null;
-  private lastNavigationState: NavigationState | null = null;
-  private navigationResolvers = new Map<string, (state: NavigationState | null) => void>();
+  private navigation = new PendingRequests<NavigationState>();
   private targetApp?: string;
   private pingInterval: ReturnType<typeof setInterval> | null = null;
   private _portConflict = false;
@@ -51,15 +51,15 @@ export class SDKBridgeServer extends EventEmitter {
     const compatible = !this.targetApp || !this._connectedApp || this.targetApp === this._connectedApp;
     if (!compatible) {
       if (this.connectionManager.sdkConnected) this.connectionManager.clearCaptures();
-      this.resetNavigation();
+      this.cancelPending();
     }
     this.connectionManager.sdkConnected = compatible;
   }
 
-  private resetNavigation(): void {
-    this.lastNavigationState = null;
-    for (const resolve of this.navigationResolvers.values()) resolve(null);
-    this.navigationResolvers.clear();
+  private cancelPending(): void {
+    this.navigation.resolveAll(null);
+    this.connectionManager.stateManager.cancelPending();
+    this.connectionManager.storageManager.cancelPending();
   }
 
   /** True while another instance holds the SDK port (this one can take it with reclaim()). */
@@ -180,7 +180,7 @@ export class SDKBridgeServer extends EventEmitter {
           this.client = null;
           this._connectedApp = null;
           this.connectionManager.sdkConnected = false;
-          this.resetNavigation();
+          this.cancelPending();
           this.stopPing();
           logger.info('SDK client disconnected');
         }
@@ -209,7 +209,7 @@ export class SDKBridgeServer extends EventEmitter {
       manager.clearCaptures();
     }
     this.client?.close();
-    this.resetNavigation();
+    this.cancelPending();
     this.client = socket;
     this._connectedApp = appName ?? null;
     this.syncApp();
@@ -287,7 +287,7 @@ export class SDKBridgeServer extends EventEmitter {
     const client = this.client;
     this.client = null;
     this._connectedApp = null;
-    this.resetNavigation();
+    this.cancelPending();
     client?.close();
     if (this.connectionManager.sdkConnected) this.connectionManager.sdkConnected = false;
     for (const socket of this.wss?.clients ?? []) socket.close();
@@ -323,16 +323,10 @@ export class SDKBridgeServer extends EventEmitter {
       }
 
       case 'navigation:state': {
-        const navMsg = msg as NavigationStateMessage;
-        this.lastNavigationState = navMsg.payload.state;
-        // Record navigation timing
-        this.connectionManager.navigationTimingManager.recordNavigation(this.lastNavigationState);
-        const { requestId } = navMsg.payload;
-        if (requestId === undefined) {
-          for (const resolve of this.navigationResolvers.values()) resolve(this.lastNavigationState);
-        } else if (requestId !== null) {
-          this.navigationResolvers.get(requestId)?.(this.lastNavigationState);
-        }
+        const { state, requestId } = (msg as NavigationStateMessage).payload;
+        this.connectionManager.navigationTimingManager.recordNavigation(state);
+        if (requestId === undefined) this.navigation.resolveAll(state);
+        else if (requestId !== null) this.navigation.resolve(requestId, state);
         break;
       }
 
@@ -386,17 +380,10 @@ export class SDKBridgeServer extends EventEmitter {
 
   async getNavigationState(timeoutMs: number = 3000): Promise<NavigationState | null> {
     if (!this.connectionManager.sdkConnected) return null;
-    return new Promise((resolve) => {
-      const requestId = randomUUID();
-      const finish = (state: NavigationState | null) => {
-        clearTimeout(timer);
-        this.navigationResolvers.delete(requestId);
-        resolve(state);
-      };
-      const timer = setTimeout(() => finish(this.lastNavigationState), timeoutMs);
-      this.navigationResolvers.set(requestId, finish);
-      this.requestNavigationState(requestId);
-    });
+    const requestId = randomUUID();
+    const pending = this.navigation.waitFor(requestId, timeoutMs);
+    this.requestNavigationState(requestId);
+    return pending;
   }
 
   /**
@@ -408,7 +395,8 @@ export class SDKBridgeServer extends EventEmitter {
   async getAppState(name?: string, timeoutMs: number = 2000): Promise<StateSnapshot | null> {
     if (!this.connectionManager.sdkConnected) return null;
 
-    const requestId = `state-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const requestId = randomUUID();
+    const pending = this.connectionManager.stateManager.waitForSnapshot(requestId, timeoutMs);
     this.sendToClient({
       type: 'request:state',
       payload: { name, requestId },
@@ -416,10 +404,7 @@ export class SDKBridgeServer extends EventEmitter {
       id: requestId,
     });
 
-    const snapshot = await this.connectionManager.stateManager.waitForSnapshot(
-      requestId,
-      timeoutMs,
-    );
+    const snapshot = await pending;
     if (snapshot && !name) {
       // Give sibling stores a beat to land before the caller reads the full map
       await new Promise((r) => setTimeout(r, 200));
@@ -430,8 +415,8 @@ export class SDKBridgeServer extends EventEmitter {
   async getStorageKeys(backend: StorageBackend, timeoutMs: number = 3000): Promise<string[] | null> {
     if (!this.connectionManager.sdkConnected) return null;
 
-    const requestId = `storage-keys-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-
+    const requestId = randomUUID();
+    const pending = this.connectionManager.storageManager.waitForKeys(requestId, timeoutMs);
     this.sendToClient({
       type: 'request:storage-keys',
       payload: { backend, requestId },
@@ -439,14 +424,14 @@ export class SDKBridgeServer extends EventEmitter {
       id: requestId,
     });
 
-    return this.connectionManager.storageManager.waitForKeys(requestId, timeoutMs);
+    return pending;
   }
 
   async getStorageValue(backend: StorageBackend, key: string, timeoutMs: number = 3000): Promise<StorageEntry | null> {
     if (!this.connectionManager.sdkConnected) return null;
 
-    const requestId = `storage-value-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-
+    const requestId = randomUUID();
+    const pending = this.connectionManager.storageManager.waitForValue(requestId, timeoutMs);
     this.sendToClient({
       type: 'request:storage-value',
       payload: { backend, key, requestId },
@@ -454,7 +439,7 @@ export class SDKBridgeServer extends EventEmitter {
       id: requestId,
     });
 
-    return this.connectionManager.storageManager.waitForValue(requestId, timeoutMs);
+    return pending;
   }
 
   /** Asks the on-device SDK to navigate — tapfix uses it to return to a report's screen after a reload. */

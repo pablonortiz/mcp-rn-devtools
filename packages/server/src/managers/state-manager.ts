@@ -1,42 +1,23 @@
 import type { StateSnapshot } from '@mcp-rn-devtools/shared';
-import { STATE_BUFFER_SIZE } from '@mcp-rn-devtools/shared';
+import { PendingRequests } from './pending-requests.js';
 import { pruneValue } from '../utils/prune.js';
 
 export class StateManager {
   private latest = new Map<string, StateSnapshot>();
-  private history: StateSnapshot[] = [];
-  private snapshotResolvers = new Map<string, (snapshot: StateSnapshot) => void>();
+  private snapshots = new PendingRequests<StateSnapshot>();
   private diffBaselines = new Map<string, StateSnapshot>();
 
   addSnapshot(snapshot: StateSnapshot, requestId?: string): void {
     this.latest.set(snapshot.name, snapshot);
-    this.history.push(snapshot);
-    if (this.history.length > STATE_BUFFER_SIZE) {
-      this.history.shift();
-    }
-
-    if (requestId) {
-      const resolver = this.snapshotResolvers.get(requestId);
-      if (resolver) {
-        this.snapshotResolvers.delete(requestId);
-        resolver(snapshot);
-      }
-    }
+    if (requestId) this.snapshots.resolve(requestId, snapshot);
   }
 
-  /** Resolves when a snapshot tagged with this requestId arrives (null on timeout). */
   waitForSnapshot(requestId: string, timeoutMs: number = 3000): Promise<StateSnapshot | null> {
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        this.snapshotResolvers.delete(requestId);
-        resolve(null);
-      }, timeoutMs);
+    return this.snapshots.waitFor(requestId, timeoutMs);
+  }
 
-      this.snapshotResolvers.set(requestId, (snapshot) => {
-        clearTimeout(timer);
-        resolve(snapshot);
-      });
-    });
+  cancelPending(): void {
+    this.snapshots.resolveAll(null);
   }
 
   getState(name?: string, path?: string, depth: number = 4): {
@@ -59,7 +40,7 @@ export class StateManager {
       return { found: false, stores, data: null };
     }
 
-    const allStates: Record<string, unknown> = {};
+    const allStates: Record<string, unknown> = Object.create(null);
     for (const [storeName, snapshot] of this.latest) {
       allStates[storeName] = snapshot.state;
     }
@@ -80,7 +61,6 @@ export class StateManager {
 
   clear(): void {
     this.latest.clear();
-    this.history = [];
     this.diffBaselines.clear();
   }
 }
