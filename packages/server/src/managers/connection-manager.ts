@@ -322,16 +322,20 @@ export class ConnectionManager extends EventEmitter {
     }
   }
 
+  clearCaptures(): void {
+    this.logManager.clear();
+    this.errorManager.clear();
+    this.networkManager.clear();
+    this.actionManager.clear();
+    this.stateManager.clear();
+    this.renderManager.clear();
+    this.navigationTimingManager.clear();
+  }
+
   private prepareCapture(target: CDPTarget): void {
     const key = targetKey(target);
     if (this.captureKey && this.captureKey !== key) {
-      this.logManager.clear();
-      this.errorManager.clear();
-      this.networkManager.clear();
-      this.actionManager.clear();
-      this.stateManager.clear();
-      this.renderManager.clear();
-      this.navigationTimingManager.clear();
+      this.clearCaptures();
     }
     this.sourcemapManager.invalidate();
     this.captureKey = key;

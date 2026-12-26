@@ -10,7 +10,6 @@ import { registerAllTools } from './tools/index.js';
 import { reversePortsOnAllDevices } from './utils/adb.js';
 import { SERVER_VERSION } from './utils/version.js';
 import { logger } from './utils/logger.js';
-import { DEFAULT_METRO_PORT, SDK_WS_PORT } from '@mcp-rn-devtools/shared';
 
 const ADB_REVERSE_INTERVAL_MS = 30_000;
 
@@ -91,10 +90,14 @@ export function createServer(options: ServerOptions = {}) {
 
       // Physical devices over USB reach Metro + SDK bridge via adb reverse —
       // applied automatically so plugging a phone in mid-session just works.
-      const reversePorts = [options.metroPort ?? DEFAULT_METRO_PORT, options.sdkPort ?? SDK_WS_PORT];
-      connectionManager.on('metro-port-changed', (port: number) => reversePorts.push(port));
-      void reversePortsOnAllDevices(reversePorts);
-      reverseTimer = setInterval(() => void reversePortsOnAllDevices(reversePorts), ADB_REVERSE_INTERVAL_MS);
+      const reversePorts = new Set([connectionManager.metroPort, sdkBridge.port]);
+      connectionManager.on('metro-port-changed', (port: number) => {
+        if (reversePorts.has(port)) return;
+        reversePorts.add(port);
+        void reversePortsOnAllDevices([port]);
+      });
+      void reversePortsOnAllDevices([...reversePorts]);
+      reverseTimer = setInterval(() => void reversePortsOnAllDevices([...reversePorts]), ADB_REVERSE_INTERVAL_MS);
 
       if (connectMode === 'eager') {
         ownership.ensure().catch((e) => {

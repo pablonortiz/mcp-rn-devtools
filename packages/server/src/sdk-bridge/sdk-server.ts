@@ -36,7 +36,8 @@ export class SDKBridgeServer extends EventEmitter {
   private client: WebSocket | null = null;
   private _connectedApp: string | null = null;
   private lastNavigationState: NavigationState | null = null;
-  private navigationResolvers: Array<(state: NavigationState | null) => void> = [];
+  private navigationResolvers = new Set<(state: NavigationState | null) => void>();
+  private targetApp?: string;
   private pingInterval: ReturnType<typeof setInterval> | null = null;
   private _portConflict = false;
   private _yielded = false;
@@ -48,6 +49,25 @@ export class SDKBridgeServer extends EventEmitter {
 
   constructor(private connectionManager: ConnectionManager) {
     super();
+    connectionManager.on('connecting', (target: { appId?: string }) => {
+      this.targetApp = target.appId;
+      if (this.client && this._connectedApp) this.syncApp();
+    });
+  }
+
+  private syncApp(): void {
+    const compatible = !this.targetApp || !this._connectedApp || this.targetApp === this._connectedApp;
+    if (!compatible) {
+      if (this.connectionManager.sdkConnected) this.connectionManager.clearCaptures();
+      this.resetNavigation();
+    }
+    this.connectionManager.sdkConnected = compatible;
+  }
+
+  private resetNavigation(): void {
+    this.lastNavigationState = null;
+    for (const resolve of this.navigationResolvers) resolve(null);
+    this.navigationResolvers.clear();
   }
 
   /** True while another instance holds the SDK port (this one can take it with reclaim()). */
@@ -118,11 +138,13 @@ export class SDKBridgeServer extends EventEmitter {
       const wss = new WebSocketServer({ port, host: '0.0.0.0' });
       wss.once('listening', () => {
         this.wss = wss;
+        const address = wss.address();
+        if (address && typeof address !== 'string') this._port = address.port;
         this._portConflict = false;
         this._yielded = false;
         this._incompatibleHolder = false;
         this.acceptClients(wss);
-        logger.info(`SDK bridge listening on ws://0.0.0.0:${port}`);
+        logger.info(`SDK bridge listening on ws://0.0.0.0:${this._port}`);
         this.emit('bound');
         resolve(true);
       });
@@ -138,36 +160,35 @@ export class SDKBridgeServer extends EventEmitter {
     wss.on('error', (err) => logger.error('SDK bridge server error', err.message));
 
     wss.on('connection', (ws) => {
-      if (this.client) {
-        logger.warn('New SDK client replacing existing one');
-        this.client.close();
-      }
-
-      this.client = ws;
-      this.connectionManager.sdkConnected = true;
-      logger.info('SDK client connected');
-
-      this.startPing(ws);
-
+      const deadline = setTimeout(() => ws.close(), 5000);
+      let registered = false;
       ws.on('message', (data) => {
+        if (this.wss !== wss || (registered && this.client !== ws)) return;
         try {
           const msg = JSON.parse(data.toString());
           if (msg?.type === 'takeover') {
             this.handleTakeover(msg?.payload?.pid, msg?.payload?.instance);
             return;
           }
-          this.handleMessage(msg as SDKToServerMessage);
+          if (msg?.type === 'handshake' && !registered) {
+            clearTimeout(deadline);
+            registered = true;
+            this.activateClient(ws, msg.payload.appName);
+          } else if (registered && this.connectionManager.sdkConnected && msg?.type !== 'handshake') {
+            this.handleMessage(msg as SDKToServerMessage);
+          }
         } catch (e) {
           logger.error('Failed to parse SDK message', e);
         }
       });
 
       ws.on('close', () => {
+        clearTimeout(deadline);
         if (this.client === ws) {
           this.client = null;
           this._connectedApp = null;
           this.connectionManager.sdkConnected = false;
-          this.lastNavigationState = null;
+          this.resetNavigation();
           this.stopPing();
           logger.info('SDK client disconnected');
         }
@@ -177,14 +198,31 @@ export class SDKBridgeServer extends EventEmitter {
         logger.error('SDK client error', err.message);
       });
 
-      // Send handshake ack
-      this.sendToClient({
+      ws.send(JSON.stringify({
         type: 'handshake:ack',
         payload: { serverVersion: SERVER_VERSION },
         timestamp: Date.now(),
         id: `ack-${Date.now()}`,
-      });
+      }));
     });
+  }
+
+  private activateClient(socket: WebSocket, appName?: string): void {
+    const manager = this.connectionManager;
+    if (manager.sdkConnected && this.targetApp && appName && this.targetApp !== appName) {
+      socket.close();
+      return;
+    }
+    if (this._connectedApp && appName && this._connectedApp !== appName && !this.targetApp) {
+      manager.clearCaptures();
+    }
+    this.client?.close();
+    this.resetNavigation();
+    this.client = socket;
+    this._connectedApp = appName ?? null;
+    this.syncApp();
+    this.startPing(socket);
+    logger.info(`SDK connected: ${appName ?? 'unknown app'}`);
   }
 
   private async takeOverPort(port: number): Promise<void> {
@@ -257,23 +295,16 @@ export class SDKBridgeServer extends EventEmitter {
     const client = this.client;
     this.client = null;
     this._connectedApp = null;
-    this.lastNavigationState = null;
+    this.resetNavigation();
     client?.close();
     if (this.connectionManager.sdkConnected) this.connectionManager.sdkConnected = false;
+    for (const socket of this.wss?.clients ?? []) socket.close();
     this.wss?.close();
     this.wss = null;
   }
 
   private handleMessage(msg: SDKToServerMessage): void {
     switch (msg.type) {
-      case 'handshake':
-        this._connectedApp = (msg.payload.appName as string | undefined) ?? null;
-        logger.info(
-          `SDK handshake: v${msg.payload.sdkVersion}` +
-            (this._connectedApp ? ` app=${this._connectedApp}` : ''),
-        );
-        break;
-
       case 'network:request':
       case 'network:response': {
         const req = msg.payload.request;
@@ -302,7 +333,7 @@ export class SDKBridgeServer extends EventEmitter {
         for (const resolve of this.navigationResolvers) {
           resolve(this.lastNavigationState);
         }
-        this.navigationResolvers = [];
+        this.navigationResolvers.clear();
         break;
       }
 
@@ -355,27 +386,16 @@ export class SDKBridgeServer extends EventEmitter {
   }
 
   async getNavigationState(timeoutMs: number = 3000): Promise<NavigationState | null> {
-    if (this.lastNavigationState) {
-      // Also request fresh state
-      this.requestNavigationState();
-      return this.lastNavigationState;
-    }
-
-    if (!this.client) return null;
-
-    this.requestNavigationState();
-
+    if (!this.connectionManager.sdkConnected) return null;
     return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        const idx = this.navigationResolvers.indexOf(resolve);
-        if (idx !== -1) this.navigationResolvers.splice(idx, 1);
-        resolve(null);
-      }, timeoutMs);
-
-      this.navigationResolvers.push((state) => {
+      const finish = (state: NavigationState | null) => {
         clearTimeout(timer);
+        this.navigationResolvers.delete(finish);
         resolve(state);
-      });
+      };
+      const timer = setTimeout(() => finish(this.lastNavigationState), timeoutMs);
+      this.navigationResolvers.add(finish);
+      this.requestNavigationState();
     });
   }
 
@@ -386,7 +406,7 @@ export class SDKBridgeServer extends EventEmitter {
    * the promise resolves on the first one and the rest land in StateManager.
    */
   async getAppState(name?: string, timeoutMs: number = 2000): Promise<StateSnapshot | null> {
-    if (!this.client) return null;
+    if (!this.connectionManager.sdkConnected) return null;
 
     const requestId = `state-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     this.sendToClient({
@@ -408,7 +428,7 @@ export class SDKBridgeServer extends EventEmitter {
   }
 
   async getStorageKeys(backend: StorageBackend, timeoutMs: number = 3000): Promise<string[] | null> {
-    if (!this.client) return null;
+    if (!this.connectionManager.sdkConnected) return null;
 
     const requestId = `storage-keys-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -423,7 +443,7 @@ export class SDKBridgeServer extends EventEmitter {
   }
 
   async getStorageValue(backend: StorageBackend, key: string, timeoutMs: number = 3000): Promise<StorageEntry | null> {
-    if (!this.client) return null;
+    if (!this.connectionManager.sdkConnected) return null;
 
     const requestId = `storage-value-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -439,7 +459,7 @@ export class SDKBridgeServer extends EventEmitter {
 
   /** Asks the on-device SDK to navigate — tapfix uses it to return to a report's screen after a reload. */
   navigate(name: string, params?: Record<string, unknown>): boolean {
-    if (!this.client) return false;
+    if (!this.connectionManager.sdkConnected) return false;
     this.sendToClient({
       type: 'request:navigate',
       payload: { name, params },
@@ -460,7 +480,7 @@ export class SDKBridgeServer extends EventEmitter {
 
   /** Sends a message to the connected SDK client (public: extensions reply through here). */
   sendToClient(msg: Record<string, unknown>): void {
-    if (this.client?.readyState === WebSocket.OPEN) {
+    if (this.client?.readyState === WebSocket.OPEN && (this.connectionManager.sdkConnected || msg.type === 'ping')) {
       this.client.send(JSON.stringify(msg));
     }
   }

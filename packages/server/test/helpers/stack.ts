@@ -1,7 +1,13 @@
 import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
+import { vi } from 'vitest';
 import { createServer, type ServerOptions } from '../../src/server.js';
+
+vi.mock('../../src/utils/adb.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../src/utils/adb.js')>(),
+  reversePortsOnAllDevices: vi.fn(),
+}));
 
 export type Stack = ReturnType<typeof createServer>;
 

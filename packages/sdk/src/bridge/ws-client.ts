@@ -24,6 +24,8 @@ export class WSClient {
   }
 
   connect(): void {
+    if (this.ws) return;
+    this.stopReconnect();
     this.doConnect();
   }
 
@@ -31,9 +33,10 @@ export class WSClient {
     try {
       const ws = new WebSocket(`ws://${this.host}:${this.port}`);
 
+      this.ws = ws;
       ws.onopen = () => {
+        if (this.ws !== ws) return;
         this._connected = true;
-        this.ws = ws;
         this.stopReconnect();
 
         // Send handshake
@@ -49,6 +52,7 @@ export class WSClient {
       };
 
       ws.onmessage = (event) => {
+        if (this.ws !== ws) return;
         try {
           const msg: SDKMessage = JSON.parse(
             typeof event.data === 'string' ? event.data : '',
@@ -73,6 +77,7 @@ export class WSClient {
       };
 
       ws.onclose = () => {
+        if (this.ws !== ws) return;
         this._connected = false;
         this.ws = null;
         this.scheduleReconnect();
@@ -106,11 +111,10 @@ export class WSClient {
 
   disconnect(): void {
     this.stopReconnect();
-    if (this.ws) {
-      this.ws.close();
-      this.ws = null;
-      this._connected = false;
-    }
+    const socket = this.ws;
+    this.ws = null;
+    this._connected = false;
+    socket?.close();
   }
 
   private scheduleReconnect(): void {
