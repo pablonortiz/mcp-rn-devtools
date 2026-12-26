@@ -76,7 +76,7 @@ mcp-rn-devtools --version
 
 ### Upgrading from 0.5.x
 
-To pin this release, use `mcp-rn-devtools@0.6.0` as the package argument to `npx` and restart your MCP server. Run `health_check` to confirm the version and active app. If you use the optional SDK, upgrade it with `npm install --save-dev mcp-rn-devtools-sdk@0.6.0` and reload your development build.
+To pin this release, use `mcp-rn-devtools@0.6.1` as the package argument to `npx` and restart your MCP server. Run `health_check` to confirm the version and active app. If you use the optional SDK, upgrade it with `npm install --save-dev mcp-rn-devtools-sdk@0.6.1` and reload your development build.
 
 - `select_target` honors an explicit `metro_port`. If an app prefix matches multiple devices, choose a suggested `target_id` and `metro_port`. Switching targets resets captures and state diff baselines.
 - `get_navigation_timing` reports the interval between route changes, including time spent on the previous screen.
@@ -103,6 +103,12 @@ Use these MCP tool names and arguments in your host. Replace the app id and path
 4. Compare `get_state_diff({})` and `get_action_log({})`. Read related fields together with `get_app_state({"paths":["cart.items.0.id","cart.total"]})`. Each field comes from one snapshot. Missing paths show `[missing]`, distinct from `null` and `false`.
 
 For a code-level investigation, try `find_modules({"search":"cart","include_exports":true})` before `evaluate_js`. It uses the development bundle's `__r.getModules()` registry. It lists module IDs and paths without requiring the modules, and up to 30 enumerable export names for each initialized module. Use `offset` to page through matches (`limit` defaults to 20, maximum 50).
+
+### Returning from a browser login
+
+If a browser tab covers the app during sign-in, finish the login and return to the app before retrying `get_navigation_state`. When navigation is unavailable or `evaluate_js` times out waiting for a Promise, the server checks React Native's existing `AppState.currentState` through Metro. It reports `background` or `inactive` when confirmed. If the state is unavailable, it suggests checking the foreground.
+
+A timeout stops the wait. The original JavaScript can still finish, so check for side effects before running it again.
 
 ## Available Tools
 
