@@ -62,3 +62,32 @@ describe('evaluate_js', () => {
     expect(settled.value).toMatch(/did not settle within 250ms/);
   });
 });
+
+it('keeps the global alias across concurrent async continuations and restores it', async () => {
+  const context = vm.createContext({ setTimeout });
+  const cdp = contextCdp(context);
+  const results = await Promise.all([10, 40].map((delay) => evaluateAwaiting(cdp,
+    `new Promise(resolve => setTimeout(resolve, ${delay})).then(() => global === globalThis)`, 500)));
+  expect(results).toEqual([{ ok: true, value: 'true' }, { ok: true, value: 'true' }]);
+  expect('global' in context).toBe(false);
+});
+
+it('checks one last time before timing out at the minimum timeout', async () => {
+  const context = vm.createContext({ setTimeout });
+  const result = await evaluateAwaiting(contextCdp(context), 'new Promise(resolve => setTimeout(() => resolve(5), 20))', 100);
+  expect(result).toEqual({ ok: true, value: '5' });
+});
+
+it('removes abandoned results and ignores late callbacks', async () => {
+  const context = vm.createContext({});
+  await evaluateAwaiting(contextCdp(context), 'new Promise(resolve => globalThis.finish = resolve)', 100);
+  context.finish('late');
+  await Promise.resolve();
+  expect(Object.keys(context.__RN_DEVTOOLS_EVAL__)).toHaveLength(0);
+  expect('global' in context).toBe(false);
+});
+
+it('preserves non-finite resolved numbers', async () => {
+  const cdp = contextCdp(vm.createContext({}));
+  expect((await evaluateAwaiting(cdp, 'Promise.resolve(NaN)', 500)).value).toBe('NaN');
+});

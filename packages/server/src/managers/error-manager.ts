@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import type { ErrorEntry, StackFrame } from '@mcp-rn-devtools/shared';
 import { ERROR_BUFFER_SIZE } from '@mcp-rn-devtools/shared';
 import { formatConsoleArgs, type ConsoleArg } from '../cdp/console-args.js';
@@ -11,7 +12,7 @@ interface CDPCallFrame {
   scriptId: string;
 }
 
-export class ErrorManager {
+export class ErrorManager extends EventEmitter {
   private errors: ErrorEntry[] = [];
   private warnings: ErrorEntry[] = [];
   private idCounter = 0;
@@ -117,6 +118,7 @@ export class ErrorManager {
     if (this.errors.length > ERROR_BUFFER_SIZE) {
       this.errors.shift();
     }
+    this.emit('entry', entry);
   }
 
   private pushWarning(entry: ErrorEntry): void {

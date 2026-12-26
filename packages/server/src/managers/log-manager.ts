@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import type { ConsoleLogEntry, LogLevel } from '@mcp-rn-devtools/shared';
 import { LOG_BUFFER_SIZE } from '@mcp-rn-devtools/shared';
 import { formatConsoleArgs, type ConsoleArg } from '../cdp/console-args.js';
@@ -11,7 +12,7 @@ export function isHermesClientNotice(message: string): boolean {
   return HERMES_CLIENT_NOTICE.test(message);
 }
 
-export class LogManager {
+export class LogManager extends EventEmitter {
   private buffer: ConsoleLogEntry[] = [];
   private idCounter = 0;
   private replay = new ReplayFilter();
@@ -95,6 +96,7 @@ export class LogManager {
     if (this.buffer.length > LOG_BUFFER_SIZE) {
       this.buffer.shift();
     }
+    this.emit('entry', entry);
   }
 
   private mapCDPType(type: string): LogLevel | null {

@@ -24,69 +24,90 @@ export function withGlobalAlias(expression: string): string {
 })()`;
 }
 
-// CDP's awaitPromise never resolves RN's polyfilled Promise: settle it in-app
-// into a slot and poll that slot instead.
-function awaitingScript(expression: string, id: string): string {
+// Hermes does not await React Native's Promise polyfill through CDP.
+function awaitingScript(expression: string, id: string, timeoutMs: number): string {
   return `(function() {
-  var g = (typeof globalThis !== 'undefined' ? globalThis : this);
-  var slots = g.${EVAL_SLOTS_KEY} || (g.${EVAL_SLOTS_KEY} = {});
-  var id = ${JSON.stringify(id)};
-  function serialize(v) { try { var s = JSON.stringify(v); return s === undefined ? String(v) : s; } catch (e) { return String(v); } }
-  function describeError(e) { return (e && (e.stack || e.message)) || String(e); }
-  function settle(ok, v) { slots[id] = { done: true, ok: ok, value: ok ? serialize(v) : describeError(v) }; }
-  var result;
-  try { result = ${withGlobalAlias(expression)}; }
-  catch (e) { settle(false, e); return 'sync'; }
-  if (result && typeof result.then === 'function') {
-    slots[id] = { done: false };
-    result.then(function(v) { settle(true, v); }, function(e) { settle(false, e); });
-    return 'pending';
-  }
-  settle(true, result);
-  return 'sync';
-})()`;
+    var g = (typeof globalThis !== 'undefined' ? globalThis : this);
+    var slots = g.${EVAL_SLOTS_KEY} || (g.${EVAL_SLOTS_KEY} = {});
+    var id = ${JSON.stringify(id)};
+    if (!('global' in g)) { g.global = g; slots.aliases = 0; }
+    var ownsAlias = typeof slots.aliases === 'number';
+    if (ownsAlias) slots.aliases++;
+    var slot = slots[id] = { done: false };
+    function release() {
+      if (!ownsAlias) return;
+      ownsAlias = false;
+      if (--slots.aliases === 0) {
+        if (g.global === g) delete g.global;
+        delete slots.aliases;
+      }
+    }
+    slot.dispose = function() {
+      release();
+      if (slots[id] === slot) delete slots[id];
+      if (typeof clearTimeout === 'function') clearTimeout(timer);
+    };
+    // Bound abandoned slots even if the debugger disconnects before polling.
+    var timer = typeof setTimeout === 'function' ? setTimeout(slot.dispose, ${timeoutMs + 1000}) : null;
+    function serialize(value) {
+      if (typeof value === 'number' && !isFinite(value)) return String(value);
+      try { var json = JSON.stringify(value); return json === undefined ? String(value) : json; }
+      catch (error) { return String(value); }
+    }
+    function settle(ok, value) {
+      if (slots[id] !== slot || slot.done) return;
+      slot.done = true;
+      slot.ok = ok;
+      slot.value = ok ? serialize(value) : String((value && (value.stack || value.message)) || value);
+      release();
+    }
+    try {
+      var result = (0, eval)(${JSON.stringify(expression)});
+      if (result && typeof result.then === 'function') {
+        result.then(function(value) { settle(true, value); }, function(error) { settle(false, error); });
+      } else settle(true, result);
+    } catch (error) { settle(false, error); }
+    return 'started';
+  })()`;
 }
 
-function readSlotScript(id: string): string {
+function readSlotScript(id: string, last: boolean): string {
   return `(function() {
-  var g = (typeof globalThis !== 'undefined' ? globalThis : this);
-  var slots = g.${EVAL_SLOTS_KEY} || {};
-  var slot = slots[${JSON.stringify(id)}];
-  if (!slot) return JSON.stringify({ done: false });
-  if (slot.done) delete slots[${JSON.stringify(id)}];
-  return JSON.stringify(slot);
-})()`;
+    var g = (typeof globalThis !== 'undefined' ? globalThis : this);
+    var slot = (g.${EVAL_SLOTS_KEY} || {})[${JSON.stringify(id)}];
+    if (!slot) return JSON.stringify({ done: true, ok: false, value: 'Evaluation lost after runtime reload or expiry' });
+    if (slot.done || ${last}) slot.dispose();
+    return JSON.stringify(slot);
+  })()`;
 }
 
 export interface SettledEvaluation {
   ok: boolean;
-  /** JSON text of the resolved value, or the error description. */
   value: string;
 }
 
-/** Evaluates and, when the result is a thenable, waits in-app for it to settle. */
 export async function evaluateAwaiting(
   cdp: CDPConnection,
   expression: string,
   timeoutMs: number,
 ): Promise<SettledEvaluation> {
   const id = `eval-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  await evaluateByValue(cdp, awaitingScript(expression, id));
-
+  await evaluateByValue(cdp, awaitingScript(expression, id, timeoutMs));
   const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const raw = (await evaluateByValue(cdp, readSlotScript(id))) as string;
-    const slot = JSON.parse(raw) as { done: boolean; ok?: boolean; value?: string };
-    if (slot.done) return { ok: slot.ok ?? false, value: slot.value ?? 'undefined' };
-    await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+  while (true) {
+    const last = Date.now() >= deadline;
+    const raw = await evaluateByValue(cdp, readSlotScript(id, last));
+    const slot = JSON.parse(String(raw)) as SettledEvaluation & { done: boolean };
+    if (slot.done) return { ok: slot.ok, value: slot.value };
+    if (last) return { ok: false, value: `Promise did not settle within ${timeoutMs}ms` };
+    await new Promise((resolve) => setTimeout(resolve, Math.min(POLL_INTERVAL_MS, deadline - Date.now())));
   }
-  return { ok: false, value: `Promise did not settle within ${timeoutMs}ms` };
 }
 
 export function registerEvaluateJS(server: ToolRegistrar, cm: ConnectionManager): void {
   server.tool(
     'evaluate_js',
-    'Execute JavaScript in the React Native app (Hermes) via CDP Runtime.evaluate. Runs in the global scope: `globalThis` and `global` both work, `require` does not exist — reach modules through globals or the discovered Redux store. Set await_promise to wait for a Promise result (settled in-app, polled).',
+    'Execute JavaScript in the React Native app (Hermes) via CDP Runtime.evaluate. Runs in the global scope: `globalThis` and `global` both work, `require` does not exist — use find_modules to locate Metro module IDs or get_app_state for Redux. Set await_promise to wait for a Promise result (settled in-app, polled).',
     {
       expression: z.string().describe('JavaScript expression (or statements; the last expression is the result)'),
       await_promise: z
@@ -109,7 +130,7 @@ export function registerEvaluateJS(server: ToolRegistrar, cm: ConnectionManager)
     },
     async ({ expression, await_promise, timeout_ms, return_by_value }) => {
       if (!cm.connected) {
-        return text('Not connected to a React Native app — run health_check for the diagnosis.');
+        return { ...text('Not connected to a React Native app — run health_check for the diagnosis.'), isError: true };
       }
 
       try {
@@ -127,7 +148,6 @@ export function registerEvaluateJS(server: ToolRegistrar, cm: ConnectionManager)
         });
 
         const result = response.result as Record<string, unknown> | undefined;
-        if (!result) return text('No result returned.');
 
         const exceptionDetails = response.exceptionDetails as Record<string, unknown> | undefined;
         if (exceptionDetails) {
@@ -137,6 +157,7 @@ export function registerEvaluateJS(server: ToolRegistrar, cm: ConnectionManager)
           return { ...text(`Evaluation error: ${exText}${desc ? `\n${desc}` : ''}`), isError: true };
         }
 
+        if (!result) return { ...text('No result returned.'), isError: true };
         return text(formatResult(result));
       } catch (e) {
         return { ...text(`Failed to evaluate: ${(e as Error).message}`), isError: true };
@@ -164,6 +185,8 @@ function formatResult(result: Record<string, unknown>): string {
   const value = result.value;
   const description = result.description as string | undefined;
   const preview = result.preview as Record<string, unknown> | undefined;
+
+  if (typeof result.unserializableValue === 'string') return result.unserializableValue;
 
   // Undefined
   if (type === 'undefined') return 'undefined';
