@@ -23,16 +23,21 @@ describe('entry formatting', () => {
   it('caps the message and the stack by default, and shortens bundle URLs to the file name', () => {
     const text = formatErrorEntry(error, false);
     expect(text).toContain('[+100 chars]');
-    expect(text).toContain('fn4 (index.bundle:4:1)');
+    expect(text).toContain('fn4 (index.bundle:5:1)');
     expect(text).not.toContain('fn5 (');
     expect(text).toContain('… +7 frames');
     expect(text).not.toContain('platform=android');
   });
 
+  it('converts CDP lines for source maps and preserves SDK stack lines', () => {
+    expect(formatErrorEntry(error, false)).toContain('fn0 (index.bundle:1:1)');
+    expect(formatErrorEntry({ ...error, source: 'sdk' }, false)).toContain('fn1 (index.bundle:1:1)');
+  });
+
   it('prints everything with full=true', () => {
     const text = formatErrorEntry(error, true);
     expect(text).not.toContain('[+100 chars]');
-    expect(text).toContain(`fn11 (${BUNDLE_URL}:11:1)`);
+    expect(text).toContain(`fn11 (${BUNDLE_URL}:12:1)`);
   });
 
   it('keeps the newest entries within the output budget and says so', () => {

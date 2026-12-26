@@ -82,3 +82,12 @@ it('rejects overlapping heap snapshots and reports missing chunks', async () => 
   ]);
   expect(connection.listenerCount('HeapProfiler.addHeapSnapshotChunk')).toBe(0);
 });
+
+it('prints a CPU sample on the first line using source map coordinates', async () => {
+  const { call, manager } = await setupClient();
+  vi.spyOn(manager.performanceManager, 'getCPUProfile').mockResolvedValue([
+    { functionName: 'render', url: 'index.bundle', lineNumber: 0, selfTime: 1, totalTime: 1 },
+  ]);
+  const result = await call('get_cpu_profile');
+  expect(result.text).toContain('(index.bundle:1)');
+});

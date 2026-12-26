@@ -1,3 +1,4 @@
+import { formatPosition } from './entry-format.js';
 import { redactText } from '../utils/redact.js';
 import { z } from 'zod';
 import type { ToolRegistrar } from './registrar.js';
@@ -47,7 +48,7 @@ export function registerGetCPUProfile(server: ToolRegistrar, cm: ConnectionManag
           `CPU Profile (${cappedDuration}ms) — Top functions by self time:`,
           '',
           ...functions.map((fn, i) => {
-            const loc = fn.url !== '(native)' ? ` (${redactText(fn.url)}:${fn.lineNumber})` : ' (native)';
+            const loc = fn.url !== '(native)' ? ` (${redactText(fn.url)}${formatPosition('cdp', fn.lineNumber)})` : ' (native)';
             return `  ${i + 1}. ${fn.functionName} — ${Number(fn.selfTime.toFixed(3))}ms${loc}`;
           }),
         ];

@@ -12,16 +12,22 @@ function frameLocation(url: string | undefined, full: boolean): string {
   if (!url) return '<unknown>';
   if (full) return redactText(url);
   const path = url.replace(/\/\/&.*$/, '').replace(/\?.*$/, '');
-  return path.slice(path.lastIndexOf('/') + 1) || url;
+  return path.slice(path.lastIndexOf('/') + 1) || redactText(url);
 }
 
-function formatFrames(frames: StackFrame[] | undefined, full: boolean): string {
+export function formatPosition(source: 'cdp' | 'sdk', line?: number, column?: number): string {
+  if (line == null || line < 0) return '';
+  const row = source === 'cdp' ? line + 1 : line;
+  return column == null || column < 0 ? `:${row}` : `:${row}:${column}`;
+}
+
+function formatFrames(frames: StackFrame[] | undefined, full: boolean, source: 'cdp' | 'sdk'): string {
   if (!frames?.length) return '';
   const shown = full ? frames : frames.slice(0, STACK_FRAMES);
-  const lines = shown.map(
-    (frame) =>
-      `${frame.functionName || '<anonymous>'} (${frameLocation(frame.url, full)}:${frame.lineNumber}:${frame.columnNumber})`,
-  );
+  const lines = shown.map((frame) => {
+    const position = formatPosition(source, frame.lineNumber, frame.columnNumber);
+    return `${frame.functionName || '<anonymous>'} (${frameLocation(frame.url, full)}${position})`;
+  });
   const hidden = frames.length - shown.length;
   if (hidden > 0) lines.push(`… +${hidden} frames`);
   return `\n  at ${lines.join('\n  at ')}`;
@@ -34,7 +40,7 @@ function formatMessage(text: string, full: boolean): string {
 
 export function formatLogEntry(log: ConsoleLogEntry, full: boolean): string {
   const time = new Date(log.timestamp).toISOString();
-  return `[${time}] [${log.level.toUpperCase()}] ${formatMessage(log.message, full)}${formatFrames(log.stackTrace, full)}`;
+  return `[${time}] [${log.level.toUpperCase()}] ${formatMessage(log.message, full)}${formatFrames(log.stackTrace, full, log.source)}`;
 }
 
 export function formatErrorEntry(error: ErrorEntry, full: boolean): string {
@@ -43,12 +49,12 @@ export function formatErrorEntry(error: ErrorEntry, full: boolean): string {
   const component = error.componentStack
     ? `\nComponent stack: ${formatMessage(error.componentStack, full)}`
     : '';
-  return `[${time}]${fatal} ${formatMessage(error.message, full)}${formatFrames(error.stack, full)}${component}`;
+  return `[${time}]${fatal} ${formatMessage(error.message, full)}${formatFrames(error.stack, full, error.source)}${component}`;
 }
 
 export function formatWarningEntry(warning: ErrorEntry, full: boolean): string {
   const time = new Date(warning.timestamp).toISOString();
-  return `[${time}] ${formatMessage(warning.message, full)}${formatFrames(warning.stack, full)}`;
+  return `[${time}] ${formatMessage(warning.message, full)}${formatFrames(warning.stack, full, warning.source)}`;
 }
 
 /** Newest entries within the output budget, with a note about what was left out. */
