@@ -97,6 +97,15 @@ export const DRAIN_SCRIPT = `
 })()
 `;
 
+export interface NetworkQuery {
+  limit?: number;
+  since?: number;
+  search?: string;
+  method?: string;
+  status?: number;
+  statusFilter?: 'failed' | 'success';
+}
+
 export class NetworkManager {
   private buffer: NetworkRequest[] = [];
   private sdkRequests = new Map<string, NetworkRequest>();
@@ -122,41 +131,26 @@ export class NetworkManager {
     this.push(entry);
   }
 
-  getRequests(options?: {
-    limit?: number;
-    since?: number;
-    search?: string;
-    statusFilter?: 'failed' | 'success';
-  }): NetworkRequest[] {
-    let entries = [...this.buffer];
-
-    if (options?.since) {
-      entries = entries.filter((e) => e.startTime >= options.since!);
+  getRequests(options: NetworkQuery = {}): NetworkRequest[] {
+    const search = options.search?.toLowerCase();
+    const method = options.method?.toUpperCase();
+    const matches: NetworkRequest[] = [];
+    for (let i = this.buffer.length - 1; i >= 0; i--) {
+      const request = this.buffer[i];
+      if (options.since !== undefined && request.startTime < options.since) continue;
+      if (options.status !== undefined && request.status !== options.status) continue;
+      if (method && request.method.toUpperCase() !== method) continue;
+      if (search && !request.url.toLowerCase().includes(search)) continue;
+      const failed = !!request.error || (request.status !== null && request.status >= 400);
+      if (options.statusFilter === 'failed' && !failed) continue;
+      if (options.statusFilter === 'success' && (failed || !request.status)) continue;
+      matches.push(request);
+      if (matches.length === options.limit) break;
     }
-    if (options?.search) {
-      const s = options.search.toLowerCase();
-      entries = entries.filter((e) => e.url.toLowerCase().includes(s));
-    }
-    if (options?.statusFilter === 'failed') {
-      entries = entries.filter(
-        (e) => (e.status !== null && e.status >= 400) || e.error,
-      );
-    } else if (options?.statusFilter === 'success') {
-      entries = entries.filter(
-        (e) => e.status !== null && e.status > 0 && e.status < 400 && !e.error,
-      );
-    }
-    if (options?.limit) {
-      entries = entries.slice(-options.limit);
-    }
-
-    return entries;
+    return matches.reverse();
   }
 
-  getFailedRequests(options?: {
-    limit?: number;
-    since?: number;
-  }): NetworkRequest[] {
+  getFailedRequests(options?: NetworkQuery): NetworkRequest[] {
     return this.getRequests({ ...options, statusFilter: 'failed' });
   }
 

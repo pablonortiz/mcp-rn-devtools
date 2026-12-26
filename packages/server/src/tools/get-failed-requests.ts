@@ -1,3 +1,4 @@
+import { emptyNetworkHint, networkFilters, networkResult, readNetwork } from './network-query.js';
 import { redactText } from '../utils/redact.js';
 import { z } from 'zod';
 import type { ToolRegistrar } from './registrar.js';
@@ -9,31 +10,13 @@ export function registerGetFailedRequests(server: ToolRegistrar, cm: ConnectionM
     'get_failed_requests',
     'Get failed HTTP requests (status >= 400 or network errors) from the running React Native app.',
     {
-      limit: z.number().optional().default(50).describe('Max number of entries to return'),
-      since: z.number().optional().describe('Only return entries after this timestamp (ms)'),
+      ...networkFilters,
       full: z.boolean().optional().default(false).describe(FULL_PARAM_DESCRIPTION),
     },
     { readOnlyHint: true },
-    async ({ limit, since, full }) => {
-      await cm.networkManager.flush(cm.cdp).catch(() => undefined);
-      const requests = cm.networkManager.getFailedRequests({ limit, since });
-
-      if (!cm.connected && !cm.sdkConnected && requests.length === 0) {
-        return {
-          content: [
-            {
-              type: 'text',
-              text: 'Not connected to a React Native app — run health_check for the diagnosis.',
-            },
-          ],
-        };
-      }
-
-      if (requests.length === 0) {
-        return {
-          content: [{ type: 'text', text: 'No failed network requests found.' }],
-        };
-      }
+    async ({ full, wait_ms, ...filters }, { signal }) => {
+      const { requests, failed } = await readNetwork(cm, { ...filters, statusFilter: 'failed' }, wait_ms, signal);
+      if (!requests.length) return networkResult(emptyNetworkHint(cm, true), failed);
 
       const formatted = requests.map((r) => {
         const status = r.status !== null ? `${r.status}` : 'no status';
@@ -45,7 +28,7 @@ export function registerGetFailedRequests(server: ToolRegistrar, cm: ConnectionM
         return `${r.method} ${redactText(r.url)} → ${status} (${duration})${error}${body}`;
       });
 
-      return { content: [{ type: 'text', text: renderEntries('failed request(s)', formatted, full) }] };
+      return networkResult(renderEntries('failed request(s)', formatted, full), failed);
     },
   );
 }
