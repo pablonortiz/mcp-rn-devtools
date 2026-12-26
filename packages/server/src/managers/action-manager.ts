@@ -45,7 +45,7 @@ export class ActionManager {
     return entries;
   }
 
-  getSummary(): Array<{
+  getSummary(actions = this.buffer): Array<{
     actionType: string;
     count: number;
     avgDuration: number;
@@ -53,7 +53,7 @@ export class ActionManager {
   }> {
     const map = new Map<string, { count: number; total: number }>();
 
-    for (const entry of this.buffer) {
+    for (const entry of actions) {
       const existing = map.get(entry.actionType);
       if (existing) {
         existing.count++;

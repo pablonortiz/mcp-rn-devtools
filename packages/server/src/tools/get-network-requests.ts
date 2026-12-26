@@ -18,6 +18,7 @@ export function registerGetNetworkRequests(server: ToolRegistrar, cm: Connection
     },
     { readOnlyHint: true },
     async ({ limit, since, search, verbose, full }) => {
+      await cm.networkManager.flush(cm.cdp).catch(() => undefined);
       const requests = cm.networkManager.getRequests({ limit, since, search });
 
       if (!cm.connected && !cm.sdkConnected && requests.length === 0) {
@@ -39,7 +40,7 @@ export function registerGetNetworkRequests(server: ToolRegistrar, cm: Connection
 
       const formatted = requests.map((r) => {
         const status = r.status !== null ? `${r.status}` : 'pending';
-        const duration = r.duration ? `${r.duration}ms` : 'ongoing';
+        const duration = r.duration != null ? `${r.duration}ms` : 'ongoing';
         const error = r.error ? ` [${r.error}]` : '';
         const summary = `${r.method} ${r.url} → ${status} (${duration})${error} [${r.source}]`;
         if (!verbose) return summary;

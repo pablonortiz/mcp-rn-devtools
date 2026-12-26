@@ -17,7 +17,8 @@ export function registerClearBuffers(server: ToolRegistrar, cm: ConnectionManage
     async ({ buffers }) => {
       const targets = buffers && buffers.length > 0 ? buffers : [...BUFFERS];
 
-      for (const buffer of targets) {
+      const warnings: string[] = [];
+      for (const buffer of new Set(targets)) {
         switch (buffer) {
           case 'logs':
             cm.logManager.clear();
@@ -26,9 +27,11 @@ export function registerClearBuffers(server: ToolRegistrar, cm: ConnectionManage
             cm.errorManager.clear();
             break;
           case 'network':
+            await cm.networkManager.flush(cm.cdp).catch(() => warnings.push('network'));
             cm.networkManager.clear();
             break;
           case 'actions':
+            if (cm.connected) await cm.agentBridge.drainActions(cm.cdp).catch(() => warnings.push('actions'));
             cm.actionManager.clear();
             break;
           case 'state':
@@ -44,7 +47,9 @@ export function registerClearBuffers(server: ToolRegistrar, cm: ConnectionManage
         content: [
           {
             type: 'text',
-            text: `Cleared: ${targets.join(', ')}. Reproduce the scenario now — new reads will only contain fresh data.`,
+            text: warnings.length
+                ? `Cleared local buffers. Could not drain runtime queues: ${warnings.join(', ')}. Older entries may reappear.`
+                : `Cleared: ${targets.join(', ')}. Reproduce the scenario now — new reads will only contain fresh data.`,
           },
         ],
       };

@@ -4,7 +4,7 @@ import { uuid } from '../utils/uuid.js';
 
 // Extend XMLHttpRequest with our tracking data
 interface TrackedXHR extends XMLHttpRequest {
-  _devtools?: {
+  _sdkDevtools?: {
     id: string;
     method: string;
     url: string;
@@ -23,7 +23,7 @@ export function installNetworkInterceptor(client: WSClient): () => void {
   const origSetRequestHeader = XHR.prototype.setRequestHeader;
 
   XHR.prototype.open = function (this: TrackedXHR, method: string, url: string | URL, ...rest: any[]) {
-    this._devtools = {
+    this._sdkDevtools = {
       id: `sdk-net-${uuid()}`,
       method,
       url: typeof url === 'string' ? url : url.toString(),
@@ -35,16 +35,16 @@ export function installNetworkInterceptor(client: WSClient): () => void {
   } as typeof XHR.prototype.open;
 
   XHR.prototype.setRequestHeader = function (this: TrackedXHR, name: string, value: string) {
-    if (this._devtools) {
-      this._devtools.requestHeaders[name] = value;
+    if (this._sdkDevtools) {
+      this._sdkDevtools.requestHeaders[name] = value;
     }
     return origSetRequestHeader.call(this, name, value);
   };
 
   XHR.prototype.send = function (this: TrackedXHR, body?: XMLHttpRequestBodyInit | null) {
-    if (this._devtools) {
-      this._devtools.requestBody = typeof body === 'string' ? body : null;
-      const entry = this._devtools;
+    if (this._sdkDevtools) {
+      this._sdkDevtools.requestBody = typeof body === 'string' ? body.substring(0, 4096) : null;
+      const entry = this._sdkDevtools;
 
       // Send request start
       const requestMsg: SDKMessage = {
@@ -113,17 +113,21 @@ export function installNetworkInterceptor(client: WSClient): () => void {
         client.send(responseMsg);
       };
 
-      this.addEventListener('loadend', function (this: TrackedXHR) {
-        sendResponse(this);
-      });
-
-      this.addEventListener('error', function (this: TrackedXHR) {
-        sendResponse(this, 'Network error');
-      });
-
-      this.addEventListener('timeout', function (this: TrackedXHR) {
-        sendResponse(this, 'Timeout');
-      });
+      let failure: string | undefined;
+      const failed = () => { failure = 'Network error'; };
+      const timedOut = () => { failure = 'Timeout'; };
+      const aborted = () => { failure = 'Aborted'; };
+      const finish = () => {
+        this.removeEventListener('loadend', finish);
+        this.removeEventListener('error', failed);
+        this.removeEventListener('timeout', timedOut);
+        this.removeEventListener('abort', aborted);
+        sendResponse(this, failure);
+      };
+      this.addEventListener('loadend', finish);
+      this.addEventListener('error', failed);
+      this.addEventListener('timeout', timedOut);
+      this.addEventListener('abort', aborted);
     }
 
     return origSend.call(this, body);

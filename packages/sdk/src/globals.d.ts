@@ -42,6 +42,7 @@ declare class XMLHttpRequest extends EventTarget {
   getResponseHeader(name: string): string | null;
   abort(): void;
   addEventListener(type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions): void;
+  removeEventListener(type: string, listener: EventListenerOrEventListenerObject): void;
   static readonly DONE: number;
   static readonly HEADERS_RECEIVED: number;
   static readonly LOADING: number;

@@ -13,7 +13,7 @@ export function registerGetActionLog(server: ToolRegistrar, cm: ConnectionManage
       action_type: z.string().optional().describe('Filter by action type (partial match)'),
       store_name: z.string().optional().describe('Filter by store name'),
       search: z.string().optional().describe('Search in action types and changed keys'),
-      limit: z.number().optional().default(50).describe('Max entries to return'),
+      limit: z.number().int().positive().optional().describe('Max entries to return'),
       since: z.number().optional().describe('Only return entries after this timestamp (ms)'),
       summary: z.boolean().optional().default(false).describe('Return per-action-type aggregate summary'),
     },
@@ -38,8 +38,16 @@ export function registerGetActionLog(server: ToolRegistrar, cm: ConnectionManage
         }
       }
 
+      const actions = cm.actionManager.getActions({
+        actionType: action_type,
+        storeName: store_name,
+        search,
+        limit: limit ?? (summary ? undefined : 50),
+        since,
+      });
+
       if (summary) {
-        const stats = cm.actionManager.getSummary();
+        const stats = cm.actionManager.getSummary(actions);
 
         if (stats.length === 0) {
           return {
@@ -48,7 +56,7 @@ export function registerGetActionLog(server: ToolRegistrar, cm: ConnectionManage
         }
 
         const lines = [
-          `Redux Action Summary (${cm.actionManager.count} total actions):`,
+          `Redux Action Summary (${actions.length} total actions):`,
           '',
           ...stats.map((s, i) =>
             `  ${i + 1}. ${s.actionType} — ${s.count}x, avg ${s.avgDuration}ms, total ${s.totalDuration}ms`,
@@ -57,14 +65,6 @@ export function registerGetActionLog(server: ToolRegistrar, cm: ConnectionManage
 
         return { content: [{ type: 'text', text: lines.join('\n') }] };
       }
-
-      const actions = cm.actionManager.getActions({
-        actionType: action_type,
-        storeName: store_name,
-        search,
-        limit,
-        since,
-      });
 
       if (actions.length === 0) {
         return {

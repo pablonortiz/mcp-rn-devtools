@@ -14,6 +14,7 @@ export function registerGetFailedRequests(server: ToolRegistrar, cm: ConnectionM
     },
     { readOnlyHint: true },
     async ({ limit, since, full }) => {
+      await cm.networkManager.flush(cm.cdp).catch(() => undefined);
       const requests = cm.networkManager.getFailedRequests({ limit, since });
 
       if (!cm.connected && !cm.sdkConnected && requests.length === 0) {
@@ -35,7 +36,7 @@ export function registerGetFailedRequests(server: ToolRegistrar, cm: ConnectionM
 
       const formatted = requests.map((r) => {
         const status = r.status !== null ? `${r.status}` : 'no status';
-        const duration = r.duration ? `${r.duration}ms` : 'unknown';
+        const duration = r.duration != null ? `${r.duration}ms` : 'unknown';
         const error = r.error ? `\n  Error: ${r.error}` : '';
         const body = r.responseBody
           ? `\n  Response: ${full ? r.responseBody : r.responseBody.substring(0, 500)}`
