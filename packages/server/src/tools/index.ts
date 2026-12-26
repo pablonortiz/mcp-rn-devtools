@@ -20,6 +20,7 @@ import { registerGetRenderProfile } from './get-render-profile.js';
 import { registerGetAppState } from './get-app-state.js';
 import { registerGetStorageKeys } from './get-storage-keys.js';
 import { registerGetStorageValue } from './get-storage-value.js';
+import { registerFindModules } from './find-modules.js';
 import { registerEvaluateJS } from './evaluate-js.js';
 import { registerResolveSourceLocation } from './resolve-source-location.js';
 import { registerGetActionLog } from './get-action-log.js';
@@ -77,6 +78,7 @@ export function registerAllTools(
   registerGetStorageKeys(tools, cm, sdkBridge);
   registerGetStorageValue(tools, cm, sdkBridge);
   // Runtime
+  registerFindModules(tools, cm);
   registerEvaluateJS(tools, cm);
   registerResolveSourceLocation(tools, cm);
 }
