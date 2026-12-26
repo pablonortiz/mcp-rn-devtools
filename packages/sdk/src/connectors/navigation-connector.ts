@@ -44,13 +44,13 @@ export function connectNavigation(
   ref: NavigationContainerRef,
   client: WSClient,
 ): () => void {
-  const sendState = () => {
+  const sendState = (requestId: string | null = null) => {
     const state = extractState(ref);
     if (!state) return;
 
     const msg: SDKMessage = {
       type: 'navigation:state',
-      payload: { state },
+      payload: { state, requestId },
       timestamp: Date.now(),
       id: uuid(),
     };
@@ -68,7 +68,7 @@ export function connectNavigation(
   // Listen for server requests for navigation state
   const unsubscribeMessages = client.onMessage((msg) => {
     if (msg.type === 'request:navigation-state') {
-      sendState();
+      sendState(msg.id);
     } else if (msg.type === 'request:navigate') {
       const { name, params } = (msg.payload ?? {}) as { name?: string; params?: Record<string, unknown> };
       if (name && typeof ref.navigate === 'function') {

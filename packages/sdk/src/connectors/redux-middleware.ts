@@ -58,11 +58,14 @@ export function createDevtoolsMiddleware(storeName: string = 'redux'): DevtoolsM
         const changedKeys: string[] = [];
         if (stateAfter) {
           for (const key of Object.keys(stateAfter)) {
-            if (stateAfter[key] !== beforeSnapshot.get(key)) {
+            if (!beforeSnapshot.has(key) || stateAfter[key] !== beforeSnapshot.get(key)) {
               changedKeys.push(key);
             }
+            beforeSnapshot.delete(key);
           }
         }
+
+        for (const removed of beforeSnapshot.keys()) changedKeys.push(removed);
 
         const msg: SDKMessage = {
           type: 'redux:action',

@@ -60,6 +60,8 @@ export interface NavigationStateMessage extends SDKMessage {
   type: 'navigation:state';
   payload: {
     state: NavigationState;
+    /** null for unsolicited updates, omitted by older clients. */
+    requestId?: string | null;
   };
 }
 

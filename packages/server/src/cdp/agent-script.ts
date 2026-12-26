@@ -87,7 +87,11 @@ const RAW_AGENT_SCRIPT = `
         if (after && typeof after === 'object' && before && typeof before === 'object') {
           var keys = Object.keys(after);
           for (var i = 0; i < keys.length; i++) {
-            if (after[keys[i]] !== before[keys[i]]) changed.push(keys[i]);
+            if (!Object.prototype.hasOwnProperty.call(before, keys[i]) || after[keys[i]] !== before[keys[i]]) changed.push(keys[i]);
+          }
+          var previous = Object.keys(before);
+          for (var index = 0; index < previous.length; index++) {
+            if (!Object.prototype.hasOwnProperty.call(after, previous[index])) changed.push(previous[index]);
           }
         }
       } catch (e2) {}

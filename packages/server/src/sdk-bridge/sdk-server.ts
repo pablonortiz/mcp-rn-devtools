@@ -36,7 +36,7 @@ export class SDKBridgeServer extends EventEmitter {
   private client: WebSocket | null = null;
   private _connectedApp: string | null = null;
   private lastNavigationState: NavigationState | null = null;
-  private navigationResolvers = new Set<(state: NavigationState | null) => void>();
+  private navigationResolvers = new Map<string, (state: NavigationState | null) => void>();
   private targetApp?: string;
   private pingInterval: ReturnType<typeof setInterval> | null = null;
   private _portConflict = false;
@@ -66,7 +66,7 @@ export class SDKBridgeServer extends EventEmitter {
 
   private resetNavigation(): void {
     this.lastNavigationState = null;
-    for (const resolve of this.navigationResolvers) resolve(null);
+    for (const resolve of this.navigationResolvers.values()) resolve(null);
     this.navigationResolvers.clear();
   }
 
@@ -308,19 +308,25 @@ export class SDKBridgeServer extends EventEmitter {
       case 'network:request':
       case 'network:response': {
         const req = msg.payload.request;
-        this.connectionManager.networkManager.addFromSDK(req as any);
+        this.connectionManager.networkManager.addFromSDK(req);
         break;
       }
 
       case 'console:log': {
         const entry = msg.payload.entry;
-        this.connectionManager.logManager.addFromSDK(entry as any);
+        if (entry.level === 'warn') {
+          const { id, message, timestamp, stackTrace } = entry;
+          this.connectionManager.errorManager.addWarningFromSDK({ id, message, timestamp, stack: stackTrace, isFatal: false });
+        } else if (entry.level !== 'error') {
+          // console.error already arrived via error:report.
+          this.connectionManager.logManager.addFromSDK(entry);
+        }
         break;
       }
 
       case 'error:report': {
         const error = msg.payload.error;
-        this.connectionManager.errorManager.addErrorFromSDK(error as any);
+        this.connectionManager.errorManager.addErrorFromSDK(error);
         break;
       }
 
@@ -329,11 +335,12 @@ export class SDKBridgeServer extends EventEmitter {
         this.lastNavigationState = navMsg.payload.state;
         // Record navigation timing
         this.connectionManager.navigationTimingManager.recordNavigation(this.lastNavigationState);
-        // Resolve any pending navigation requests
-        for (const resolve of this.navigationResolvers) {
-          resolve(this.lastNavigationState);
+        const { requestId } = navMsg.payload;
+        if (requestId === undefined) {
+          for (const resolve of this.navigationResolvers.values()) resolve(this.lastNavigationState);
+        } else if (requestId !== null) {
+          this.navigationResolvers.get(requestId)?.(this.lastNavigationState);
         }
-        this.navigationResolvers.clear();
         break;
       }
 
@@ -388,14 +395,15 @@ export class SDKBridgeServer extends EventEmitter {
   async getNavigationState(timeoutMs: number = 3000): Promise<NavigationState | null> {
     if (!this.connectionManager.sdkConnected) return null;
     return new Promise((resolve) => {
+      const requestId = randomUUID();
       const finish = (state: NavigationState | null) => {
         clearTimeout(timer);
-        this.navigationResolvers.delete(finish);
+        this.navigationResolvers.delete(requestId);
         resolve(state);
       };
       const timer = setTimeout(() => finish(this.lastNavigationState), timeoutMs);
-      this.navigationResolvers.add(finish);
-      this.requestNavigationState();
+      this.navigationResolvers.set(requestId, finish);
+      this.requestNavigationState(requestId);
     });
   }
 
@@ -469,12 +477,12 @@ export class SDKBridgeServer extends EventEmitter {
     return true;
   }
 
-  private requestNavigationState(): void {
+  private requestNavigationState(requestId: string): void {
     this.sendToClient({
       type: 'request:navigation-state',
       payload: {},
       timestamp: Date.now(),
-      id: `nav-req-${Date.now()}`,
+      id: requestId,
     });
   }
 
