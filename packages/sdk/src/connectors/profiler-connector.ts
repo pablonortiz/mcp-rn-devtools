@@ -2,6 +2,7 @@ import React from 'react';
 import type { ProfilerOnRenderCallback } from 'react';
 import type { SDKMessage } from '@mcp-rn-devtools/shared';
 import type { WSClient } from '../bridge/ws-client.js';
+import { DevtoolsContext } from '../context.js';
 import { uuid } from '../utils/uuid.js';
 
 let renderCounter = 0;
@@ -15,6 +16,7 @@ export function createProfilerCallback(client: WSClient): ProfilerOnRenderCallba
     startTime: number,
     commitTime: number,
   ) => {
+    if (!client.connected) return;
     const msg: SDKMessage = {
       type: 'render:profile',
       payload: {
@@ -39,11 +41,14 @@ export function createProfilerCallback(client: WSClient): ProfilerOnRenderCallba
 export interface RNDevtoolsProfilerProps {
   id: string;
   children: React.ReactNode;
-  client: WSClient;
+  client?: WSClient;
 }
 
-export function RNDevtoolsProfiler({ id, children, client }: RNDevtoolsProfilerProps) {
-  const callback = React.useMemo(() => createProfilerCallback(client), [client]);
+export function RNDevtoolsProfiler({ id, children, client: explicitClient }: RNDevtoolsProfilerProps) {
+  const context = React.useContext(DevtoolsContext);
+  const client = explicitClient ?? context.client;
+  const callback = React.useMemo(() => client && createProfilerCallback(client), [client]);
+  if (!callback) return React.createElement(React.Fragment, null, children);
 
   return React.createElement(
     React.Profiler,

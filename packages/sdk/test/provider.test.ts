@@ -2,6 +2,7 @@ import React from 'react';
 import { create, act, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { RNDevtoolsProvider } from '../src/RNDevtoolsProvider.js';
+import { RNDevtoolsProfiler } from '../src/connectors/profiler-connector.js';
 import { DevtoolsContext } from '../src/context.js';
 import { FakeSocket } from './fake-socket.js';
 
@@ -81,4 +82,20 @@ it('retries a late navigation ref only while connected and removes the subscript
   expect(vi.getTimerCount()).toBe(0);
   act(() => socket.onclose());
   expect(unsubscribe).toHaveBeenCalledOnce();
+});
+
+it('profiles a nested component with the provider client using the documented API', () => {
+  const profile = (children: string) => React.createElement(RNDevtoolsProfiler, { id: 'Cart', children });
+  const provider = (children: string) => React.createElement(RNDevtoolsProvider, { children: profile(children) });
+  act(() => { renderer = create(provider('empty')); });
+  const [socket] = FakeSocket.sockets;
+  act(() => socket.onopen());
+  act(() => renderer.update(provider('full')));
+  expect(socket.send).toHaveBeenCalledWith(expect.stringContaining('"component":"Cart"'));
+  expect(renderer.toJSON()).toBe('full');
+});
+
+it('renders profiled children outside a provider', () => {
+  act(() => { renderer = create(React.createElement(RNDevtoolsProfiler, { id: 'Cart', children: 'offline' })); });
+  expect(renderer.toJSON()).toBe('offline');
 });
