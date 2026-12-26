@@ -51,7 +51,7 @@ export class StateManager {
       if (!snapshot) {
         return { found: false, stores, data: null };
       }
-      const data = path ? this.resolvePath(snapshot.state, path) : snapshot.state;
+      const data = path ? resolvePath(snapshot.state, path) : snapshot.state;
       return { found: true, stores, data: pruneValue(data, depth) };
     }
 
@@ -83,17 +83,13 @@ export class StateManager {
     this.history = [];
     this.diffBaselines.clear();
   }
+}
 
-  private resolvePath(obj: unknown, path: string): unknown {
-    const parts = path.split('.');
-    let current: unknown = obj;
-
-    for (const part of parts) {
-      if (current === null || current === undefined) return undefined;
-      if (typeof current !== 'object') return undefined;
-      current = (current as Record<string, unknown>)[part];
-    }
-
-    return current;
+export function resolvePath(state: unknown, path: string): unknown {
+  let current = state;
+  for (const part of path.split('.')) {
+    if (!current || typeof current !== 'object' || !Object.hasOwn(current, part)) return undefined;
+    current = (current as Record<string, unknown>)[part];
   }
+  return current;
 }

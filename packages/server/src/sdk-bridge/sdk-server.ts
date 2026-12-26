@@ -7,6 +7,7 @@ import type {
   NavigationState,
   NavigationStateMessage,
   RenderProfileMessage,
+  StateSnapshot,
   StateSnapshotMessage,
   StorageKeysMessage,
   StorageValueMessage,
@@ -384,7 +385,7 @@ export class SDKBridgeServer extends EventEmitter {
    * Without a store name, several stores may answer with the same requestId;
    * the promise resolves on the first one and the rest land in StateManager.
    */
-  async getAppState(name?: string, timeoutMs: number = 2000): Promise<unknown | null> {
+  async getAppState(name?: string, timeoutMs: number = 2000): Promise<StateSnapshot | null> {
     if (!this.client) return null;
 
     const requestId = `state-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;

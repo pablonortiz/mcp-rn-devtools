@@ -177,34 +177,35 @@ const RAW_AGENT_SCRIPT = `
     var names = Object.keys(agent.stores);
     if (names.length === 0) return JSON.stringify({ found: false, stores: [] });
     var target = name || names[0];
-    var store = agent.stores[target];
+    var store = Object.prototype.hasOwnProperty.call(agent.stores, target) && agent.stores[target];
     if (!store) return JSON.stringify({ found: false, stores: names });
     var state;
     try { state = store.getState(); } catch (e) {
       return JSON.stringify({ found: false, stores: names, error: String(e) });
     }
-    if (path) {
-      var parts = String(path).split('.');
-      for (var i = 0; i < parts.length; i++) {
-        if (state === null || state === undefined || typeof state !== 'object') {
-          return JSON.stringify({ found: true, stores: names, store: target, path: path, missing: true });
+    function select(field) {
+      var value = state;
+      var parts = field ? field.split('.') : [];
+      for (var index = 0; index < parts.length; index++) {
+        if (!value || typeof value !== 'object' || !Object.prototype.hasOwnProperty.call(value, parts[index])) {
+          return { missing: true };
         }
-        state = state[parts[i]];
+        value = value[parts[index]];
       }
+      return { data: prune(value, typeof depth === 'number' ? depth : 4) };
     }
-    return JSON.stringify({
-      found: true,
-      stores: names,
-      store: target,
-      path: path || null,
-      data: prune(state, typeof depth === 'number' ? depth : 4)
-    });
+    var result = Array.isArray(path) ? { fields: path.map(select) } : select(path);
+    result.found = true;
+    result.stores = names;
+    result.store = target;
+    result.path = typeof path === 'string' ? path : null;
+    return JSON.stringify(result);
   };
 
   agent.dispatchJson = function(name, action) {
     var names = Object.keys(agent.stores);
     var target = name || names[0];
-    var store = agent.stores[target];
+    var store = Object.prototype.hasOwnProperty.call(agent.stores, target) && agent.stores[target];
     if (!store) return JSON.stringify({ ok: false, stores: names, error: 'store not found' });
     try {
       store.dispatch(action);

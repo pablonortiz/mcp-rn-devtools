@@ -18,6 +18,7 @@ export interface AgentStateResult {
   store?: string;
   path?: string | null;
   missing?: boolean;
+  fields?: Array<{ missing?: boolean; data?: unknown }>;
   error?: string;
   data?: unknown;
 }
@@ -70,7 +71,7 @@ export class AgentBridge {
   async getState(
     cdp: CDPConnection,
     name?: string,
-    path?: string,
+    path?: string | string[],
     depth: number = 4,
   ): Promise<AgentStateResult | null> {
     await this.ensureDiscovered(cdp);
