@@ -1,4 +1,5 @@
 import { createHash } from 'crypto';
+import { APP_STATE_EXPRESSION } from './app-state.js';
 
 export const AGENT_GLOBAL_KEY = '__RN_DEVTOOLS_AGENT__';
 
@@ -228,7 +229,10 @@ const RAW_AGENT_SCRIPT = `
   };
 
   agent.getNavigationJson = function() {
-    if (!agent.navigation) return JSON.stringify({ found: false });
+    function unavailable(error) {
+      return JSON.stringify({ found: false, error: error, appState: ${APP_STATE_EXPRESSION} });
+    }
+    if (!agent.navigation) return unavailable();
     try {
       return JSON.stringify({
         found: true,
@@ -236,7 +240,7 @@ const RAW_AGENT_SCRIPT = `
         state: prune(agent.navigation.getRootState(), 5)
       });
     } catch (e) {
-      return JSON.stringify({ found: false, error: String(e) });
+      return unavailable(String(e));
     }
   };
 

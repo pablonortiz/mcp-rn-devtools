@@ -1,4 +1,5 @@
 import { redact } from '../utils/redact.js';
+import { foregroundHint, isAppPaused } from '../cdp/app-state.js';
 import type { ToolRegistrar } from './registrar.js';
 import type { ConnectionManager } from '../managers/connection-manager.js';
 import type { SDKBridgeServer } from '../sdk-bridge/sdk-server.js';
@@ -34,32 +35,36 @@ export function registerGetNavigationState(
             ),
           ].filter(Boolean);
 
-          return { content: [{ type: 'text', text: lines.join('\n') }] };
+          return text(lines.join('\n'));
         }
       }
 
-      // Zero-config agent fallback
-      if (cm.connected) {
-        const nav = await cm.agentBridge.getNavigation(cm.cdp).catch(() => null);
-        if (nav?.found) {
-          const lines = [
-            `Current Route: ${JSON.stringify(redact(nav.currentRoute), null, 2)}`,
-            '',
-            `Navigation State:`,
-            JSON.stringify(redact(nav.state), null, 2),
-          ];
-          return { content: [{ type: 'text', text: lines.join('\n') }] };
-        }
-      }
-
-      return {
-        content: [
-          {
-            type: 'text',
-            text: 'No navigation container found. Make sure the app uses React Navigation and has rendered, or install mcp-rn-devtools-sdk with a navigationRef for richer data.',
-          },
-        ],
-      };
+      return readAgentNavigation(cm);
     },
   );
+}
+
+async function readAgentNavigation(cm: ConnectionManager) {
+  if (!cm.connected && !cm.sdkConnected) return text('Not connected to a React Native app. Run health_check.');
+  const nav = cm.connected ? await cm.agentBridge.getNavigation(cm.cdp).catch(() => null) : null;
+  if (nav?.found) {
+    return text([
+      `Current Route: ${JSON.stringify(redact(nav.currentRoute), null, 2)}`,
+      '',
+      'Navigation State:',
+      JSON.stringify(redact(nav.state), null, 2),
+    ].join('\n'));
+  }
+
+  const hint = foregroundHint(nav?.appState);
+  if (isAppPaused(nav?.appState)) return text(`Navigation state unavailable. ${hint} Retry get_navigation_state.`);
+  if (!nav || nav.error) {
+    return text(['Could not read navigation state.', hint, 'Run health_check.'].filter(Boolean).join(' '));
+  }
+  const reason = hint ? `Navigation state unavailable. ${hint}` : 'No navigation container found.';
+  return text(`${reason} Check that the React Navigation container has rendered or provide a navigationRef through mcp-rn-devtools-sdk.`);
+}
+
+function text(message: string) {
+  return { content: [{ type: 'text' as const, text: message }] };
 }

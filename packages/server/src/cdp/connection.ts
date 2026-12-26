@@ -16,6 +16,8 @@ interface CDPResponse {
   error?: { code: number; message: string };
 }
 
+export class CDPRequestTimeoutError extends Error {}
+
 export class CDPConnection extends EventEmitter {
   private ws: WebSocket | null = null;
   private requestId = 0;
@@ -114,7 +116,7 @@ export class CDPConnection extends EventEmitter {
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`CDP request timeout: ${method}`));
+        reject(new CDPRequestTimeoutError(`CDP request timeout: ${method}`));
       }, 10000);
 
       this.pending.set(id, {

@@ -2,7 +2,8 @@ import { redact, redactBody, redactText, redactAtPath } from '../utils/redact.js
 import { z } from 'zod';
 import type { ToolRegistrar } from './registrar.js';
 import type { ConnectionManager } from '../managers/connection-manager.js';
-import type { CDPConnection } from '../cdp/connection.js';
+import { CDPRequestTimeoutError, type CDPConnection } from '../cdp/connection.js';
+import { APP_STATE_EXPRESSION, foregroundHint } from '../cdp/app-state.js';
 import { evaluateByValue } from '../cdp/evaluate.js';
 
 const EVAL_SLOTS_KEY = '__RN_DEVTOOLS_EVAL__';
@@ -77,6 +78,7 @@ function readSlotScript(id: string, last: boolean): string {
     var slot = (g.${EVAL_SLOTS_KEY} || {})[${JSON.stringify(id)}];
     if (!slot) return JSON.stringify({ done: true, ok: false, value: 'Evaluation lost after runtime reload or expiry' });
     if (slot.done || ${last}) slot.dispose();
+    ${last ? `if (!slot.done) slot.appState = ${APP_STATE_EXPRESSION};` : ''}
     return JSON.stringify(slot);
   })()`;
 }
@@ -97,9 +99,13 @@ export async function evaluateAwaiting(
   while (true) {
     const last = Date.now() >= deadline;
     const raw = await evaluateByValue(cdp, readSlotScript(id, last));
-    const slot = JSON.parse(String(raw)) as SettledEvaluation & { done: boolean };
+    const slot = JSON.parse(String(raw)) as SettledEvaluation & { done: boolean; appState?: unknown };
     if (slot.done) return { ok: slot.ok, value: slot.value };
-    if (last) return { ok: false, value: `Promise did not settle within ${timeoutMs}ms` };
+    if (last) {
+      const hint = foregroundHint(slot.appState);
+      const reason = `Promise did not settle within ${timeoutMs}ms`;
+      return { ok: false, value: hint ? `${reason}. ${hint} The operation may still complete.` : reason };
+    }
     await new Promise((resolve) => setTimeout(resolve, Math.min(POLL_INTERVAL_MS, deadline - Date.now())));
   }
 }
@@ -160,7 +166,8 @@ export function registerEvaluateJS(server: ToolRegistrar, cm: ConnectionManager)
         if (!result) return { ...text('No result returned.'), isError: true };
         return text(formatResult(result));
       } catch (e) {
-        return { ...text(`Failed to evaluate: ${(e as Error).message}`), isError: true };
+        const hint = e instanceof CDPRequestTimeoutError ? `. ${foregroundHint()}` : '';
+        return { ...text(`Failed to evaluate: ${(e as Error).message}${hint}`), isError: true };
       }
     },
   );

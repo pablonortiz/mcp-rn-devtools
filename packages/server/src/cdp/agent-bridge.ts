@@ -1,6 +1,7 @@
 import type { ReduxActionEntry } from '@mcp-rn-devtools/shared';
 import type { CDPConnection } from './connection.js';
 import { AGENT_GLOBAL_KEY, AGENT_SCRIPT } from './agent-script.js';
+import { isAppPaused } from './app-state.js';
 import { evaluateByValue } from './evaluate.js';
 import { logger } from '../utils/logger.js';
 
@@ -109,13 +110,16 @@ export class AgentBridge {
 
   async getNavigation(cdp: CDPConnection): Promise<{
     found: boolean;
+    appState?: unknown;
     currentRoute?: unknown;
     state?: unknown;
     error?: string;
   } | null> {
     await this.ensureDiscovered(cdp, 'navigation');
     const json = await this.agentEval(cdp, `a.getNavigationJson()`);
-    return json ? JSON.parse(json) : null;
+    const navigation = json ? JSON.parse(json) : null;
+    if (isAppPaused(navigation?.appState)) this.lastEmptyDiscovery.navigation = 0;
+    return navigation;
   }
 
   /** URL of the JS bundle the app loaded (from the SourceCode native module). */
