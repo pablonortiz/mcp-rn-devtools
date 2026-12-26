@@ -166,7 +166,7 @@ Both tools accept `wait_ms` (0–30000, default 0). Clear the network buffer bef
 |------|--------|-------------|
 | `find_modules` | CDP | Find Metro modules by path, optionally listing export names |
 | `evaluate_js` | CDP | Execute JavaScript in the app. `global` and `globalThis` both work, `await_promise` settles Promises in-app |
-| `resolve_source_location` | CDP | Resolve bundled line:column to original source via Metro source maps |
+| `resolve_source_location` | CDP | Resolve a one-based line and zero-based column via Metro. Pass the frame’s `bundle_url` for lazy or platform-specific bundles |
 
 ### Building on top of the core
 

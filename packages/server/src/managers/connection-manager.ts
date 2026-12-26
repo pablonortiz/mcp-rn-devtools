@@ -433,6 +433,7 @@ export class ConnectionManager extends EventEmitter {
   suspend(): void {
     this.epoch++;
     this.stopReconnectPolling();
+    this.sourcemapManager.invalidate();
     this.networkManager.detach();
     this.cdp.disconnect();
     this._currentTarget = null;

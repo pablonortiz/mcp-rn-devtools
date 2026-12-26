@@ -8,213 +8,126 @@ export interface SourceLocation {
   name: string | null;
 }
 
+const CACHE_TTL_MS = 60_000;
+const FETCH_TIMEOUT_MS = 20_000;
+
+interface Download {
+  controller: AbortController;
+  result: Promise<SourceMapConsumer | null>;
+}
+
+function originalPosition(consumer: SourceMapConsumer | null, line: number, column: number) {
+  const position = consumer?.originalPositionFor({ line, column });
+  if (!position?.source) return null;
+  return { source: position.source, line: position.line ?? 0, column: position.column ?? 0, name: position.name };
+}
+
 export class SourceMapManager {
-  private consumer: SourceMapConsumer | null = null;
-  private loading = false;
-  private metroPort: number;
-  private lastFetchTime = 0;
-  private readonly CACHE_TTL_MS = 60_000; // re-fetch after 1 minute (hot reload)
-  private urlConsumers = new Map<string, { consumer: SourceMapConsumer; loadedAt: number }>();
+  private cache = new Map<string, { consumer: SourceMapConsumer; loadedAt: number }>();
+  private downloads = new Map<string, Download>();
 
-  constructor(metroPort: number) {
-    this.metroPort = metroPort;
-  }
+  constructor(private metroPort: number) {}
 
-  /** Follows the connection when it moves to another Metro; cached maps belong to the old one. */
   setMetroPort(metroPort: number): void {
     if (metroPort === this.metroPort) return;
     this.metroPort = metroPort;
     this.invalidate();
   }
 
-  /**
-   * Resolves a position inside a specific bundle — the URL a Hermes stack frame
-   * names. Lazy bundles (RN 0.76+) have their own maps whose lines differ from
-   * index.map, so the frame's own URL is the only reliable key.
-   */
+  /** A lazy bundle has independent coordinates, so its frames need its own map. */
   async resolveAtUrl(bundleUrl: string, line: number, column: number = 0): Promise<SourceLocation | null> {
-    const consumer = await this.consumerForUrl(bundleUrl);
-    if (!consumer) return this.resolve(line, column);
-
-    const pos = consumer.originalPositionFor({ line, column });
-    if (!pos.source) return null;
-    return { source: pos.source, line: pos.line ?? 0, column: pos.column ?? 0, name: pos.name };
+    const url = this.mapUrlFor(bundleUrl);
+    return url ? originalPosition(await this.getConsumer(url), line, column) : null;
   }
 
-  /**
-   * Project root inferred from the map: the directory shared by every
-   * non-node_modules source. Pass the app's real bundle URL to avoid asking
-   * Metro for a platform it may not be serving.
-   */
+  async resolve(line: number, column: number = 0): Promise<SourceLocation | null> {
+    return originalPosition(await this.getConsumer(), line, column);
+  }
+
+  async resolveMany(locations: Array<{ line: number; column?: number }>): Promise<Array<SourceLocation | null>> {
+    const consumer = await this.getConsumer();
+    return locations.map(({ line, column }) => originalPosition(consumer, line, column ?? 0));
+  }
+
   async getProjectRoot(bundleUrl?: string): Promise<string | null> {
-    const cached = this.urlConsumers.values().next().value?.consumer;
-    const consumer = bundleUrl ? await this.consumerForUrl(bundleUrl) : cached ?? (await this.getConsumer());
+    const url = bundleUrl ? this.mapUrlFor(bundleUrl) : this.cache.keys().next().value;
+    if (url === null) return null;
+    const consumer = await this.getConsumer(url);
     if (!consumer) return null;
-    // `sources` lives on the concrete consumers, not on the base interface the typings expose
+    // The concrete consumers expose sources, but the base type omits it.
     return commonSourceRoot((consumer as unknown as { sources?: string[] }).sources ?? []);
   }
 
-  private async consumerForUrl(bundleUrl: string): Promise<SourceMapConsumer | null> {
-    const mapUrl = this.mapUrlFor(bundleUrl);
-    if (!mapUrl) return null;
-
-    const cached = this.urlConsumers.get(mapUrl);
-    if (cached && Date.now() - cached.loadedAt < this.CACHE_TTL_MS) return cached.consumer;
-
-    try {
-      const response = await fetch(mapUrl, { signal: AbortSignal.timeout(20000) });
-      if (!response.ok) return cached?.consumer ?? null;
-      const map = JSON.parse(await response.text()) as RawSourceMap;
-      if (!map.mappings) return cached?.consumer ?? null;
-
-      cached?.consumer.destroy();
-      const consumer = await new SourceMapConsumer(map);
-      this.urlConsumers.set(mapUrl, { consumer, loadedAt: Date.now() });
-      return consumer;
-    } catch (e) {
-      logger.debug('Failed to load source map for bundle', (e as Error).message);
-      return cached?.consumer ?? null;
-    }
+  invalidate(): void {
+    for (const { controller } of this.downloads.values()) controller.abort();
+    this.downloads.clear();
+    for (const { consumer } of this.cache.values()) consumer.destroy();
+    this.cache.clear();
   }
 
-  /**
-   * Bundle URL → its source map URL, via localhost (the device reaches Metro
-   * through its own host: 10.0.2.2, adb reverse…). Hermes stack frames write
-   * the query as `index.bundle//&platform=…`, and RN asks Metro for
-   * `sourcePaths=url-server` (placeholder `/[metro-project]/` paths) — we want
-   * absolute paths, so the map is requested with `sourcePaths=absolute`.
-   */
+  private getConsumer(url = ''): Promise<SourceMapConsumer | null> {
+    const cached = this.cache.get(url);
+    if (cached && Date.now() - cached.loadedAt < CACHE_TTL_MS) return Promise.resolve(cached.consumer);
+    const pending = this.downloads.get(url);
+    if (pending) return pending.result;
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+    const result = this.loadMap(url, controller.signal).finally(() => {
+      clearTimeout(timeout);
+      if (this.downloads.get(url)?.controller === controller) this.downloads.delete(url);
+    });
+    this.downloads.set(url, { controller, result });
+    return result;
+  }
+
+  private async loadMap(url: string, signal: AbortSignal): Promise<SourceMapConsumer | null> {
+    for (const candidate of url ? [url] : this.defaultUrls()) {
+      if (signal.aborted) return null;
+      try {
+        const response = await fetch(candidate, { signal, redirect: 'error' });
+        if (!response.ok || signal.aborted) continue;
+        const map = JSON.parse(await response.text()) as RawSourceMap;
+        if (!map.mappings || signal.aborted) continue;
+        const consumer = await new SourceMapConsumer(map);
+        if (signal.aborted) {
+          consumer.destroy();
+          return null;
+        }
+        this.cache.get(url)?.consumer.destroy();
+        this.cache.set(url, { consumer, loadedAt: Date.now() });
+        return consumer;
+      } catch (error) {
+        if (!signal.aborted) logger.debug('Source map unavailable', (error as Error).message);
+      }
+    }
+    return null;
+  }
+
+  private defaultUrls(): string[] {
+    const paths = [
+      '/index.map?platform=ios&dev=true&minify=false',
+      '/index.map?platform=android&dev=true&minify=false',
+      '/index.map?dev=true',
+    ];
+    return ['localhost', '127.0.0.1'].flatMap((host) =>
+      paths.map((path) => `http://${host}:${this.metroPort}${path}`));
+  }
+
   private mapUrlFor(bundleUrl: string): string | null {
     try {
+      // Hermes frames can use index.bundle//&platform=... in place of a query string.
       const url = new URL(bundleUrl.replace(/\.bundle\/\/&/, '.bundle?'));
-      if (!url.pathname.endsWith('.bundle')) return null;
+      if (!['http:', 'https:'].includes(url.protocol) || !url.pathname.endsWith('.bundle')) return null;
       url.hostname = 'localhost';
       url.port = String(this.metroPort);
+      url.username = url.password = url.hash = '';
       url.pathname = url.pathname.replace(/\.bundle$/, '.map');
       url.searchParams.set('sourcePaths', 'absolute');
       return url.toString();
     } catch {
       return null;
     }
-  }
-
-  async resolve(
-    line: number,
-    column: number = 0,
-  ): Promise<SourceLocation | null> {
-    const consumer = await this.getConsumer();
-    if (!consumer) return null;
-
-    const pos = consumer.originalPositionFor({ line, column });
-    if (!pos.source) return null;
-
-    return {
-      source: pos.source,
-      line: pos.line ?? 0,
-      column: pos.column ?? 0,
-      name: pos.name,
-    };
-  }
-
-  async resolveMany(
-    locations: Array<{ line: number; column?: number }>,
-  ): Promise<Array<SourceLocation | null>> {
-    const consumer = await this.getConsumer();
-    if (!consumer) return locations.map(() => null);
-
-    return locations.map(({ line, column }) => {
-      const pos = consumer.originalPositionFor({ line, column: column ?? 0 });
-      if (!pos.source) return null;
-      return {
-        source: pos.source,
-        line: pos.line ?? 0,
-        column: pos.column ?? 0,
-        name: pos.name,
-      };
-    });
-  }
-
-  invalidate(): void {
-    if (this.consumer) {
-      this.consumer.destroy();
-      this.consumer = null;
-    }
-    this.lastFetchTime = 0;
-    for (const entry of this.urlConsumers.values()) entry.consumer.destroy();
-    this.urlConsumers.clear();
-  }
-
-  private async getConsumer(): Promise<SourceMapConsumer | null> {
-    const now = Date.now();
-
-    // Return cached if fresh
-    if (this.consumer && now - this.lastFetchTime < this.CACHE_TTL_MS) {
-      return this.consumer;
-    }
-
-    // Avoid concurrent fetches
-    if (this.loading) {
-      // Wait for in-flight fetch
-      for (let i = 0; i < 20; i++) {
-        await new Promise((r) => setTimeout(r, 500));
-        if (!this.loading) return this.consumer;
-      }
-      return this.consumer;
-    }
-
-    this.loading = true;
-    try {
-      const rawMap = await this.fetchSourceMap();
-      if (!rawMap) return null;
-
-      // Destroy old consumer
-      if (this.consumer) {
-        this.consumer.destroy();
-      }
-
-      this.consumer = await new SourceMapConsumer(rawMap);
-      this.lastFetchTime = now;
-      return this.consumer;
-    } catch (e) {
-      logger.warn('Failed to load source map', (e as Error).message);
-      return null;
-    } finally {
-      this.loading = false;
-    }
-  }
-
-  private async fetchSourceMap(): Promise<RawSourceMap | null> {
-    // Metro serves source maps at /index.map (same as the bundle but .map)
-    const hosts = ['localhost', '127.0.0.1'];
-    const paths = [
-      '/index.map?platform=ios&dev=true&minify=false',
-      '/index.map?platform=android&dev=true&minify=false',
-      '/index.map?dev=true',
-    ];
-
-    for (const host of hosts) {
-      for (const path of paths) {
-        const url = `http://${host}:${this.metroPort}${path}`;
-        try {
-          const response = await fetch(url, {
-            signal: AbortSignal.timeout(15000), // source maps can be large
-          });
-          if (!response.ok) continue;
-
-          const text = await response.text();
-          const map = JSON.parse(text) as RawSourceMap;
-          if (map.mappings) {
-            logger.info(`Source map loaded from ${url} (${(text.length / 1024 / 1024).toFixed(1)} MB)`);
-            return map;
-          }
-        } catch {
-          continue;
-        }
-      }
-    }
-
-    logger.debug('Could not fetch source map from Metro');
-    return null;
   }
 }
 

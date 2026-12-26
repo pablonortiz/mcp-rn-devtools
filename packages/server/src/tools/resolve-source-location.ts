@@ -7,12 +7,16 @@ export function registerResolveSourceLocation(server: ToolRegistrar, cm: Connect
     'resolve_source_location',
     'Resolve a bundle line/column (e.g. from a CPU profile or stack trace showing index.bundle:69306) back to the original source file and line. Requires Metro to be running.',
     {
-      line: z.number().describe('Line number in the bundle (e.g. 69306)'),
-      column: z.number().optional().default(0).describe('Column number in the bundle (default 0)'),
+      bundle_url: z.string().url().regex(/^https?:\/\//i).optional()
+        .describe('Full .bundle URL from a stack frame. Uses the selected local Metro port, including for lazy bundles.'),
+      line: z.number().int().positive().describe('One-based line in the bundle'),
+      column: z.number().int().nonnegative().default(0).describe('Zero-based column in the bundle'),
     },
     { readOnlyHint: true },
-    async ({ line, column }) => {
-      const location = await cm.sourcemapManager.resolve(line, column);
+    async ({ line, column, bundle_url }) => {
+      const location = bundle_url
+        ? await cm.sourcemapManager.resolveAtUrl(bundle_url, line, column)
+        : await cm.sourcemapManager.resolve(line, column);
 
       if (!location) {
         return {
