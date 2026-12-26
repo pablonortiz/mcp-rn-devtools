@@ -25,12 +25,12 @@ export function registerTargetTools(
       const { reachable, targets } = await probeMetro(cm.metroPort);
       if (!reachable) lines.push(`Metro is not reachable on port ${cm.metroPort}.`);
       else if (targets.length === 0) lines.push(`Metro :${cm.metroPort} is running but no app has registered a debug target.`);
-      else lines.push(`Metro :${cm.metroPort}:`, ...targets.map((target) => describeLine(target, cm, context)));
+      else lines.push(`Metro :${cm.metroPort}:`, ...targets.map((target) => describeLine(target, cm, context, cm.metroPort)));
 
       const otherPorts = cm.scanPorts.filter((port) => port !== cm.metroPort);
       const metros = (await scanMetroPorts(otherPorts)).filter((metro) => metro.targets.length > 0);
       for (const metro of metros) {
-        lines.push('', `Metro :${metro.port}:`, ...metro.targets.map((target) => describeLine(target, cm, context)));
+        lines.push('', `Metro :${metro.port}:`, ...metro.targets.map((target) => describeLine(target, cm, context, metro.port)));
       }
 
       if (!reachable || targets.length === 0) {
@@ -44,12 +44,12 @@ export function registerTargetTools(
 
   server.tool(
     'select_target',
-    'Attach to a specific target and pin it for reconnects: by target_id (from list_targets, optionally with metro_port) or by app id prefix (e.g. "com.example.stock"), searched across Metro ports. Takes the debugger from any other instance holding that target.',
+    'Attach to a specific target and pin it for reconnects: by target_id (from list_targets, optionally with metro_port) or by app id prefix (e.g. "com.example.stock"), searched on metro_port when given, otherwise across Metro ports. For multiple matches use target_id and metro_port. Takes the debugger from any other instance holding that target.',
     {
       target_id: z.string().optional().describe('Target ID from list_targets'),
       metro_port: z
         .number()
-        .int()
+        .int().min(1).max(65535)
         .optional()
         .describe('Metro port the target is registered on (default: the current one)'),
       app: z.string().optional().describe('Application id (or prefix) to attach to, e.g. "com.example.stock"'),
@@ -57,13 +57,12 @@ export function registerTargetTools(
     async ({ target_id, metro_port, app }) => {
       try {
         const resolved = await resolveSelection(cm, { target_id, metro_port, app });
-        await ownership.claimTarget(resolved);
-        const target = await cm.connectToTarget(resolved.target.id, resolved.metroPort);
+        const target = await ownership.selectTarget(resolved);
         return {
           content: [
             {
               type: 'text',
-              text: `Connected to ${describeTargetApp(target)} (${target.id}) on Metro :${cm.metroPort}. This target is pinned for future reconnects.`,
+              text: `Connected to ${describeTargetApp(target)} (${target.id}) on Metro :${resolved.metroPort}. This target is pinned for future reconnects.`,
             },
           ],
         };
@@ -81,9 +80,18 @@ async function resolveSelection(
   cm: ConnectionManager,
   selection: { target_id?: string; metro_port?: number; app?: string },
 ): Promise<ResolvedTarget> {
+  if (selection.app && selection.target_id) throw new Error('Pass either app or target_id, not both.');
   if (selection.app) {
-    const found = await cm.findTargetsForApp([selection.app]);
-    if (found.length === 0) throw new Error(`No running app matches "${selection.app}" on Metro ports ${[cm.metroPort, ...cm.scanPorts].filter((p, i, a) => a.indexOf(p) === i).join(', ')}. Run list_targets to see what is registered.`);
+    const ports = selection.metro_port ? [selection.metro_port] : [...new Set([cm.metroPort, ...cm.scanPorts])];
+    const found = await cm.findTargetsForApp([selection.app], ports);
+    if (!found.length) {
+      throw new Error(`No running app matches "${selection.app}" on Metro ports ${ports.join(', ')}. Run list_targets to see what is registered.`);
+    }
+    if (found.length > 1) {
+      const choices = found.map(({ target, metroPort }) =>
+        `target_id="${target.id}", metro_port=${metroPort} (${describeTargetApp(target)})`);
+      throw new Error(`Multiple matches. Retry select_target with target_id and metro_port:\n${choices.join('\n')}`);
+    }
     return found[0];
   }
   if (!selection.target_id) throw new Error('Pass target_id (from list_targets) or app (an application id prefix).');
@@ -105,14 +113,14 @@ async function resolveSelection(
   return { target, metroPort, via: 'pinned' };
 }
 
-function describeLine(target: CDPTarget, cm: ConnectionManager, context: ToolContext): string {
-  const marker = holderMarker(target, cm, context);
+function describeLine(target: CDPTarget, cm: ConnectionManager, context: ToolContext, port: number): string {
+  const marker = holderMarker(target, cm, context, port);
   return `${marker} ${target.id}\n    ${describeTargetApp(target)}\n    ${target.description}`;
 }
 
-function holderMarker(target: CDPTarget, cm: ConnectionManager, context: ToolContext): string {
+function holderMarker(target: CDPTarget, cm: ConnectionManager, context: ToolContext, port: number): string {
   if (!isMainRuntimeTarget(target)) return '✗';
-  if (cm.connected && cm.currentTarget?.id === target.id) return '→';
+  if (cm.metroPort === port && cm.connected && cm.currentTarget?.id === target.id) return '→';
   const holder = context.registry.holderOf(targetKey(target));
   return holder ? `⊙ [${holder.label} pid ${holder.pid}]` : ' ';
 }

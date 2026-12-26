@@ -66,6 +66,8 @@ export class ConnectionManager extends EventEmitter {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private startTime = Date.now();
   private _sdkConnected = false;
+  private captureKey: string | null = null;
+  private preferredKey: string | null = null;
   private preferredTargetId: string | null = null;
   private pinnedFailures = 0;
   private _currentTarget: CDPTarget | null = null;
@@ -148,8 +150,9 @@ export class ConnectionManager extends EventEmitter {
    */
   async connect(resolved?: ResolvedTarget): Promise<void> {
     this.stopReconnectPolling();
+    const epoch = this.epoch;
     const connected = await this.attempt(resolved);
-    if (!connected) this.startReconnectPolling();
+    if (!connected && epoch === this.epoch) this.startReconnectPolling();
   }
 
   private attempt(resolved?: ResolvedTarget): Promise<boolean> {
@@ -166,6 +169,7 @@ export class ConnectionManager extends EventEmitter {
     const epoch = this.epoch;
     try {
       const resolved = preResolved ?? (await this.resolveTarget());
+      if (epoch !== this.epoch) return false;
       if (!resolved) {
         logger.warn(
           'No React Native target found. Is a React Native app running with Metro on port ' +
@@ -192,10 +196,12 @@ export class ConnectionManager extends EventEmitter {
   }
 
   /** Connects to a specific target by ID and pins it for future reconnects. */
-  async connectToTarget(targetId: string, metroPort: number = this.metroPort): Promise<CDPTarget> {
-    if (this.inFlight) await this.inFlight.catch(() => false);
+  async connectToTarget(targetId: string, metroPort: number = this.metroPort, expectedKey?: string): Promise<CDPTarget> {
+    const epoch = this.epoch;
+    if (this.inFlight) await this.inFlight;
     const targets = await discoverTargets(metroPort);
-    const target = targets.find((t) => t.id === targetId);
+    if (epoch !== this.epoch) throw new Error('Selection interrupted by suspension');
+    const target = targets.find((candidate) => candidate.id === targetId);
     if (!target) {
       const available = targets.map(describeTarget).join(', ') || 'none';
       throw new Error(`Target "${targetId}" not found on Metro :${metroPort}. Available: ${available}`);
@@ -208,15 +214,19 @@ export class ConnectionManager extends EventEmitter {
       );
     }
 
+    if (expectedKey && targetKey(target) !== expectedKey) throw new Error('Target changed. Run list_targets again.');
     this.setMetroPort(metroPort);
+    this.preferredKey = targetKey(target);
     this.preferredTargetId = targetId;
     this.pinnedFailures = 0;
     this.stopReconnectPolling();
+    this.networkManager.detach();
     this.cdp.disconnect();
+    this._currentTarget = null;
     try {
       await this.establishConnection(target);
     } catch (e) {
-      this.startReconnectPolling();
+      if (epoch === this.epoch) this.startReconnectPolling();
       throw e;
     }
     return target;
@@ -239,10 +249,15 @@ export class ConnectionManager extends EventEmitter {
     const { reachable, targets } = await probeMetro(this.metroPort);
 
     if (this.preferredTargetId) {
-      const pinned = targets.find((t) => t.id === this.preferredTargetId);
-      if (pinned) return { target: pinned, metroPort: this.metroPort, via: 'pinned' };
-      logger.warn(`Pinned target ${this.preferredTargetId} gone, falling back to auto-select`);
-      this.preferredTargetId = null;
+      const candidates = targets.filter((target) => isMainRuntimeTarget(target) && targetKey(target) === this.preferredKey);
+      const pinned = candidates.find((target) => target.id === this.preferredTargetId)
+        ?? (candidates.length === 1 ? candidates[0] : null);
+      if (pinned) {
+        this.preferredTargetId = pinned.id;
+        return { target: pinned, metroPort: this.metroPort, via: 'pinned' };
+      }
+      this.countPinnedFailure();
+      if (this.preferredTargetId) return null;
     }
 
     if (this.sessionAppIds.length > 0) {
@@ -260,8 +275,7 @@ export class ConnectionManager extends EventEmitter {
   }
 
   /** Main runtimes of the given app(s) across every known Metro port, configured port first. */
-  async findTargetsForApp(appIds: string[]): Promise<ResolvedTarget[]> {
-    const ports = [this.metroPort, ...this.scanPorts.filter((port) => port !== this.metroPort)];
+  async findTargetsForApp(appIds: string[], ports = [...new Set([this.metroPort, ...this.scanPorts])]): Promise<ResolvedTarget[]> {
     const metros = await scanMetroPorts(ports);
     return metros.flatMap((metro) =>
       metro.targets
@@ -289,13 +303,42 @@ export class ConnectionManager extends EventEmitter {
     logger.info(`Connecting to: ${target.title} (${target.id})`);
     this._connectingTarget = target;
     this.emit('connecting', target, this.metroPort);
+    const epoch = this.epoch;
     try {
       await this.cdp.connect(target.webSocketDebuggerUrl, this.metroPort);
+      this.prepareCapture(target);
+      await this.enableRuntime();
+      if (this.epoch !== epoch || !this.cdp.connected) throw new Error('Debugger detached during initialization');
+      this.networkManager.startPolling(this.cdp);
+      this.emit('connected', target);
+    } catch (error) {
+      this.networkManager.detach();
+      this.cdp.disconnect();
+      this._currentTarget = null;
+      this.emit('disconnected');
+      throw error;
     } finally {
       this._connectingTarget = null;
     }
-    this._currentTarget = target;
+  }
 
+  private prepareCapture(target: CDPTarget): void {
+    const key = targetKey(target);
+    if (this.captureKey && this.captureKey !== key) {
+      this.logManager.clear();
+      this.errorManager.clear();
+      this.networkManager.clear();
+      this.actionManager.clear();
+      this.stateManager.clear();
+      this.renderManager.clear();
+      this.navigationTimingManager.clear();
+    }
+    this.sourcemapManager.invalidate();
+    this.captureKey = key;
+    this._currentTarget = target;
+  }
+
+  private async enableRuntime(): Promise<void> {
     // Enable Debugger to transition Hermes from RunningDetached → Running.
     // Without this, Runtime.evaluate, HeapProfiler, and console events don't work.
     await this.cdp.send('Debugger.enable');
@@ -305,9 +348,7 @@ export class ConnectionManager extends EventEmitter {
     this.pinnedFailures = 0;
 
     await this.networkManager.injectInterceptor(this.cdp);
-    this.networkManager.startPolling(this.cdp);
     await this.agentBridge.inject(this.cdp);
-    this.emit('connected', target);
   }
 
   private setupCDPListeners(): void {
@@ -345,18 +386,19 @@ export class ConnectionManager extends EventEmitter {
   private scheduleReconnect(): void {
     if (this.reconnectTimer) return;
 
+    const epoch = this.epoch;
     this.reconnectTimer = setTimeout(async () => {
       this.reconnectTimer = null;
 
       if (this.reconnectGuard && !(await this.reconnectGuard())) return;
 
+      if (epoch !== this.epoch) return;
       if (await this.attempt()) {
         this.reconnectDelay = this.minReconnectDelay;
-        // Invalidate source map cache on reconnect (bundle may have changed)
-        this.sourcemapManager.invalidate();
         return;
       }
 
+      if (epoch !== this.epoch) return;
       // Exponential backoff: double delay up to max
       this.reconnectDelay = Math.min(this.reconnectDelay * 2, this.maxReconnectDelay);
       logger.debug(`CDP reconnect retry in ${this.reconnectDelay}ms`);

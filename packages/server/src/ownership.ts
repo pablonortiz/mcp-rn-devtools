@@ -53,6 +53,13 @@ export class ConnectionOwnership {
     return this.enqueue(() => this.takeOver(resolved));
   }
 
+  selectTarget(resolved: ResolvedTarget): Promise<CDPTarget> {
+    return this.enqueue(async () => {
+      await this.takeOver(resolved);
+      return this.deps.connectionManager.connectToTarget(resolved.target.id, resolved.metroPort, targetKey(resolved.target));
+    });
+  }
+
   /** Answer to another instance's yield request, from the control endpoint. */
   handleYieldRequest(key: string, from: string): YieldAnswer {
     if (from === this.deps.instanceId) return 'declined';
@@ -64,9 +71,9 @@ export class ConnectionOwnership {
     return 'yielded';
   }
 
-  private enqueue(task: () => Promise<void>): Promise<void> {
+  private enqueue<Result>(task: () => Promise<Result>): Promise<Result> {
     const run = this.queue.then(task);
-    this.queue = run.catch(() => undefined);
+    this.queue = run.then(() => undefined, () => undefined);
     return run;
   }
 
