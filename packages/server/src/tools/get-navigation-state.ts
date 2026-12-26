@@ -1,3 +1,4 @@
+import { redact } from '../utils/redact.js';
 import type { ToolRegistrar } from './registrar.js';
 import type { ConnectionManager } from '../managers/connection-manager.js';
 import type { SDKBridgeServer } from '../sdk-bridge/sdk-server.js';
@@ -21,7 +22,7 @@ export function registerGetNavigationState(
             `Current Route: ${state.currentRoute.name}`,
             `Route Key: ${state.currentRoute.key}`,
             state.currentRoute.params
-              ? `Params: ${JSON.stringify(state.currentRoute.params, null, 2)}`
+              ? `Params: ${JSON.stringify(redact(state.currentRoute.params), null, 2)}`
               : null,
             `Navigator Type: ${state.type}`,
             `Stack Index: ${state.index}`,
@@ -29,7 +30,7 @@ export function registerGetNavigationState(
             'Navigation Stack:',
             ...state.stack.map(
               (route, i) =>
-                `  ${i === state.index ? '→' : ' '} ${route.name}${route.params ? ` (${JSON.stringify(route.params)})` : ''}`,
+                `  ${i === state.index ? '→' : ' '} ${route.name}${route.params ? ` (${JSON.stringify(redact(route.params))})` : ''}`,
             ),
           ].filter(Boolean);
 
@@ -42,10 +43,10 @@ export function registerGetNavigationState(
         const nav = await cm.agentBridge.getNavigation(cm.cdp).catch(() => null);
         if (nav?.found) {
           const lines = [
-            `Current Route: ${JSON.stringify(nav.currentRoute, null, 2)}`,
+            `Current Route: ${JSON.stringify(redact(nav.currentRoute), null, 2)}`,
             '',
             `Navigation State:`,
-            JSON.stringify(nav.state, null, 2),
+            JSON.stringify(redact(nav.state), null, 2),
           ];
           return { content: [{ type: 'text', text: lines.join('\n') }] };
         }

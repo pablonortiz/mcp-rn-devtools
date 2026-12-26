@@ -1,3 +1,4 @@
+import { redact, redactBody, redactText, redactAtPath } from '../utils/redact.js';
 import { z } from 'zod';
 import type { ToolRegistrar } from './registrar.js';
 import type { ConnectionManager } from '../managers/connection-manager.js';
@@ -145,13 +146,13 @@ export function registerEvaluateJS(server: ToolRegistrar, cm: ConnectionManager)
 }
 
 function text(message: string) {
-  return { content: [{ type: 'text' as const, text: message }] };
+  return { content: [{ type: 'text' as const, text: redactText(message) }] };
 }
 
 function prettyJson(json: string): string {
   try {
     const parsed = JSON.parse(json);
-    return typeof parsed === 'string' ? parsed : JSON.stringify(parsed, null, 2);
+    return typeof parsed === 'string' ? redactBody(parsed) : JSON.stringify(redact(parsed), null, 2);
   } catch {
     return json;
   }
@@ -172,9 +173,9 @@ function formatResult(result: Record<string, unknown>): string {
 
   // Primitive types returned by value
   if (value !== undefined) {
-    if (typeof value === 'string') return value;
+    if (typeof value === 'string') return redactBody(value);
     try {
-      return JSON.stringify(value, null, 2);
+      return JSON.stringify(redact(value), null, 2);
     } catch {
       return String(value);
     }
@@ -209,7 +210,7 @@ function formatPreview(preview: Record<string, unknown>): string {
   const isArray = subtype === 'array';
   const entries = properties.map((p) => {
     if (isArray) return p.value ?? `[${p.type}]`;
-    return `${p.name}: ${p.value ?? `[${p.type}]`}`;
+    return `${p.name}: ${redactAtPath(p.name, p.value) ?? `[${p.type}]`}`;
   });
 
   const suffix = overflow ? ', ...' : '';

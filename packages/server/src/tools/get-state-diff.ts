@@ -3,7 +3,7 @@ import type { ToolRegistrar } from './registrar.js';
 import type { ConnectionManager } from '../managers/connection-manager.js';
 import type { SDKBridgeServer } from '../sdk-bridge/sdk-server.js';
 import { diffStates } from '../utils/state-diff.js';
-import { redact } from '../utils/redact.js';
+import { redactAtPath } from '../utils/redact.js';
 
 const DIFF_DEPTH = 8;
 
@@ -58,14 +58,15 @@ export function registerGetStateDiff(
       }
 
       const lines = entries.map((e) => {
-        const redacted = redact({ before: e.before, after: e.after });
+        const before = redactAtPath(e.path, e.before);
+        const after = redactAtPath(e.path, e.after);
         switch (e.kind) {
           case 'added':
-            return `+ ${e.path} = ${JSON.stringify(redacted.after)}`;
+            return `+ ${e.path} = ${JSON.stringify(after)}`;
           case 'removed':
-            return `- ${e.path} (was ${JSON.stringify(redacted.before)})`;
+            return `- ${e.path} (was ${JSON.stringify(before)})`;
           default:
-            return `~ ${e.path}: ${JSON.stringify(redacted.before)} → ${JSON.stringify(redacted.after)}`;
+            return `~ ${e.path}: ${JSON.stringify(before)} → ${JSON.stringify(after)}`;
         }
       });
 

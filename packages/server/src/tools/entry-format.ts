@@ -1,3 +1,4 @@
+import { redactBody, redactText } from '../utils/redact.js';
 import type { ConsoleLogEntry, ErrorEntry, StackFrame } from '@mcp-rn-devtools/shared';
 import { joinWithinBudget, truncateText } from '../utils/text.js';
 
@@ -9,7 +10,7 @@ export const OUTPUT_CHARS = 12_000;
 // each); the file name is what a reader needs to tell frames apart.
 function frameLocation(url: string | undefined, full: boolean): string {
   if (!url) return '<unknown>';
-  if (full) return url;
+  if (full) return redactText(url);
   const path = url.replace(/\/\/&.*$/, '').replace(/\?.*$/, '');
   return path.slice(path.lastIndexOf('/') + 1) || url;
 }
@@ -27,7 +28,8 @@ function formatFrames(frames: StackFrame[] | undefined, full: boolean): string {
 }
 
 function formatMessage(text: string, full: boolean): string {
-  return full ? text : truncateText(text, MESSAGE_CHARS);
+  const masked = redactBody(text);
+  return full ? masked : truncateText(masked, MESSAGE_CHARS);
 }
 
 export function formatLogEntry(log: ConsoleLogEntry, full: boolean): string {
@@ -71,4 +73,9 @@ export function notConnectedHint(cm: { connected: boolean; sdkConnected: boolean
     ? `Connected via ${sources.join(' + ')}.`
     : 'Not connected to a React Native app — run health_check for the diagnosis.';
   return `No ${what} found matching the criteria. ${status}`;
+}
+
+export function formatBody(body: string, full: boolean): string {
+  const masked = redactBody(body);
+  return full ? masked : truncateText(masked, 500);
 }

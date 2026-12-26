@@ -1,7 +1,8 @@
+import { redactText } from '../utils/redact.js';
 import { z } from 'zod';
 import type { ToolRegistrar } from './registrar.js';
 import type { ConnectionManager } from '../managers/connection-manager.js';
-import { FULL_PARAM_DESCRIPTION, renderEntries } from './entry-format.js';
+import { FULL_PARAM_DESCRIPTION, formatBody, renderEntries } from './entry-format.js';
 
 export function registerGetFailedRequests(server: ToolRegistrar, cm: ConnectionManager): void {
   server.tool(
@@ -37,11 +38,11 @@ export function registerGetFailedRequests(server: ToolRegistrar, cm: ConnectionM
       const formatted = requests.map((r) => {
         const status = r.status !== null ? `${r.status}` : 'no status';
         const duration = r.duration != null ? `${r.duration}ms` : 'unknown';
-        const error = r.error ? `\n  Error: ${r.error}` : '';
+        const error = r.error ? `\n  Error: ${redactText(r.error)}` : '';
         const body = r.responseBody
-          ? `\n  Response: ${full ? r.responseBody : r.responseBody.substring(0, 500)}`
+          ? `\n  Response: ${formatBody(r.responseBody, full)}`
           : '';
-        return `${r.method} ${r.url} → ${status} (${duration})${error}${body}`;
+        return `${r.method} ${redactText(r.url)} → ${status} (${duration})${error}${body}`;
       });
 
       return { content: [{ type: 'text', text: renderEntries('failed request(s)', formatted, full) }] };

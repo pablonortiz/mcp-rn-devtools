@@ -17,7 +17,14 @@ export function isSensitiveKey(key: string): boolean {
 /** Masks token-shaped substrings (JWTs, Bearer headers) inside free text. */
 export function redactText(text: string): string {
   if (!redactionEnabled()) return text;
-  return text.replace(JWT_PATTERN, REDACTED).replace(BEARER_PATTERN, `Bearer ${REDACTED}`);
+  return text
+    .replace(BEARER_PATTERN, `Bearer ${REDACTED}`)
+    .replace(JWT_PATTERN, REDACTED)
+    .replace(/(^|[?&#\s])([^?&#=\s]+)=([^&#"\s]*)/g, (match, prefix, key) => {
+      let decoded = key;
+      try { decoded = decodeURIComponent(key); } catch { /* malformed URL */ }
+      return isSensitiveKey(decoded) ? `${prefix}${key}=${REDACTED}` : match;
+    });
 }
 
 /**
@@ -34,12 +41,14 @@ function redactValue(value: unknown, seen: WeakSet<object>, depth: number): unkn
   if (value === null || value === undefined) return value;
   if (typeof value === 'string') return redactText(value);
   if (typeof value !== 'object') return value;
-  if (depth > 20) return value;
+  if (depth > 20) return REDACTED;
   if (seen.has(value as object)) return '[Circular]';
   seen.add(value as object);
 
   if (Array.isArray(value)) {
-    return value.map((item) => redactValue(item, seen, depth + 1));
+    const entries = value.map((item) => redactValue(item, seen, depth + 1));
+    seen.delete(value);
+    return entries;
   }
 
   const out: Record<string, unknown> = {};
@@ -50,6 +59,7 @@ function redactValue(value: unknown, seen: WeakSet<object>, depth: number): unkn
       out[key] = redactValue(val, seen, depth + 1);
     }
   }
+  seen.delete(value);
   return out;
 }
 
@@ -78,4 +88,23 @@ export function redactHeaders(
     out[name] = isSensitiveKey(name) ? REDACTED : redactText(value);
   }
   return out;
+}
+
+export function redactAtPath(path: string | undefined, value: unknown): unknown {
+  if (redactionEnabled() && path?.split('.').some(isSensitiveKey) && value != null) return REDACTED;
+  return redact(value);
+}
+
+export function redactBody(body: string): string {
+  if (!redactionEnabled()) return body;
+  const start = body.search(/[\[{]/);
+  if (start < 0) return redactText(body);
+  try {
+    return redactText(body.slice(0, start)) + JSON.stringify(redact(JSON.parse(body.slice(start))));
+  } catch {
+    // XHR capture can stop inside a sensitive field before the closing quote.
+    const fields = body.matchAll(/"([^"]+)"\s*:/g);
+    for (const [, key] of fields) if (isSensitiveKey(key)) return REDACTED;
+    return redactText(body);
+  }
 }

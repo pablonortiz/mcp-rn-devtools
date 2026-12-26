@@ -1,3 +1,4 @@
+import { redactBody } from '../utils/redact.js';
 import { z } from 'zod';
 import type { ToolRegistrar } from './registrar.js';
 import type { ConnectionManager } from '../managers/connection-manager.js';
@@ -32,7 +33,7 @@ export function registerWaitForLog(server: ToolRegistrar, cm: ConnectionManager)
             content: [
               {
                 type: 'text',
-                text: `Matched log after ${Date.now() - startTs}ms:\n[${logMatch.level}] ${logMatch.message}`,
+                text: `Matched log after ${Date.now() - startTs}ms:\n[${logMatch.level}] ${redactBody(logMatch.message)}`,
               },
             ],
           };
@@ -46,7 +47,7 @@ export function registerWaitForLog(server: ToolRegistrar, cm: ConnectionManager)
               content: [
                 {
                   type: 'text',
-                  text: `Matched error after ${Date.now() - startTs}ms:\n${errorMatch.message}`,
+                  text: `Matched error after ${Date.now() - startTs}ms:\n${redactBody(errorMatch.message)}`,
                 },
               ],
             };

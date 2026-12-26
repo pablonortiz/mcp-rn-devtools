@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { ToolRegistrar } from './registrar.js';
 import type { ConnectionManager } from '../managers/connection-manager.js';
 import type { SDKBridgeServer } from '../sdk-bridge/sdk-server.js';
-import { redact } from '../utils/redact.js';
+import { redactAtPath } from '../utils/redact.js';
 
 export function registerGetAppState(
   server: ToolRegistrar,
@@ -69,13 +69,13 @@ function formatState(
   data: unknown,
   stores: string[],
   name?: string,
-  path?: string | null,
+  path?: string,
   source?: string,
 ) {
   const header = name
     ? `State for "${name}"${path ? ` at path "${path}"` : ''} [${source}]:`
     : `All stores (${stores.join(', ')}) [${source}]:`;
-  const formatted = JSON.stringify(redact(data), null, 2);
+  const formatted = JSON.stringify(redactAtPath(path, data), null, 2);
   return text(`${header}\n\n${formatted}`);
 }
 

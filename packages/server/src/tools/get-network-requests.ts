@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { ToolRegistrar } from './registrar.js';
 import type { ConnectionManager } from '../managers/connection-manager.js';
 import { redactHeaders, redactText } from '../utils/redact.js';
-import { FULL_PARAM_DESCRIPTION, renderEntries } from './entry-format.js';
+import { FULL_PARAM_DESCRIPTION, formatBody, renderEntries } from './entry-format.js';
 
 export function registerGetNetworkRequests(server: ToolRegistrar, cm: ConnectionManager): void {
   server.tool(
@@ -41,8 +41,8 @@ export function registerGetNetworkRequests(server: ToolRegistrar, cm: Connection
       const formatted = requests.map((r) => {
         const status = r.status !== null ? `${r.status}` : 'pending';
         const duration = r.duration != null ? `${r.duration}ms` : 'ongoing';
-        const error = r.error ? ` [${r.error}]` : '';
-        const summary = `${r.method} ${r.url} → ${status} (${duration})${error} [${r.source}]`;
+        const error = r.error ? ` [${redactText(r.error)}]` : '';
+        const summary = `${r.method} ${redactText(r.url)} → ${status} (${duration})${error} [${r.source}]`;
         if (!verbose) return summary;
 
         const detail: string[] = [summary];
@@ -52,13 +52,13 @@ export function registerGetNetworkRequests(server: ToolRegistrar, cm: Connection
           detail.push(`  request headers: ${JSON.stringify(reqHeaders)}`);
         }
         if (r.requestBody) {
-          detail.push(`  request body: ${redactText(r.requestBody.slice(0, 500))}`);
+          detail.push(`  request body: ${formatBody(r.requestBody, full)}`);
         }
         if (resHeaders && Object.keys(resHeaders).length > 0) {
           detail.push(`  response headers: ${JSON.stringify(resHeaders)}`);
         }
         if (r.responseBody) {
-          detail.push(`  response body: ${redactText(r.responseBody.slice(0, 500))}`);
+          detail.push(`  response body: ${formatBody(r.responseBody, full)}`);
         }
         return detail.join('\n');
       });
