@@ -504,6 +504,7 @@ const RAW_AGENT_SCRIPT = `
   };
 
   g.${AGENT_GLOBAL_KEY} = agent;
+  try { agent.discover(); } catch (error) {}
   return 'installed';
 })()
 `;

@@ -159,4 +159,13 @@ describe('AGENT_SCRIPT (evaluated in-process)', () => {
     expect(report.hasHook).toBe(false);
     expect(report.stores).toEqual([]);
   });
+
+  it('captures dispatches between initial attachment and the first tool read', () => {
+    const store = createFakeStore({ counter: 0 });
+    installFakeHook(store);
+    eval(AGENT_SCRIPT);
+    store.dispatch({ type: 'counter/increment' });
+    const actions = JSON.parse(agentGlobal().drainActionsJson() as string);
+    expect(actions).toMatchObject([{ actionType: 'counter/increment', changedKeys: ['counter'] }]);
+  });
 });
