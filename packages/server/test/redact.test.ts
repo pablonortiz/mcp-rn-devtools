@@ -100,3 +100,14 @@ describe('isSensitiveKey', () => {
     }
   });
 });
+
+it('masks nested JSON strings in Redux Persist without changing the storage shape', () => {
+  const stored = JSON.stringify({ account: JSON.stringify({ accessToken: 'private', status: 'ok' }) });
+  const result = JSON.parse(redactStorageValue('persist:root', stored)!);
+  expect(typeof result.account).toBe('string');
+  expect(JSON.parse(result.account)).toEqual({ accessToken: REDACTED, status: 'ok' });
+});
+
+it('masks nested JSON cut off by the runtime size cap', () => {
+  expect(redact({ body: '{"accessToken":"private…[truncated]' }).body).toBe(REDACTED);
+});

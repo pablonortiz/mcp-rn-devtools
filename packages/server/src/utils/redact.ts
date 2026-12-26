@@ -39,9 +39,16 @@ export function redact<T>(value: T): T {
 
 function redactValue(value: unknown, seen: WeakSet<object>, depth: number): unknown {
   if (value === null || value === undefined) return value;
-  if (typeof value === 'string') return redactText(value);
-  if (typeof value !== 'object') return value;
   if (depth > 20) return REDACTED;
+  if (typeof value === 'string') {
+    if (!/^\s*[\[{]/.test(value)) return redactText(value);
+    try {
+      return JSON.stringify(redactValue(JSON.parse(value), seen, depth + 1));
+    } catch {
+      return maskIncompleteJson(value);
+    }
+  }
+  if (typeof value !== 'object') return value;
   if (seen.has(value as object)) return '[Circular]';
   seen.add(value as object);
 
@@ -75,7 +82,7 @@ export function redactStorageValue(key: string, value: string | null): string | 
   } catch {
     // not JSON — fall through to text masking
   }
-  return redactText(value);
+  return redactBody(value);
 }
 
 /** Redacts HTTP headers: sensitive header names are masked, values scanned for tokens. */
@@ -102,9 +109,14 @@ export function redactBody(body: string): string {
   try {
     return redactText(body.slice(0, start)) + JSON.stringify(redact(JSON.parse(body.slice(start))));
   } catch {
-    // XHR capture can stop inside a sensitive field before the closing quote.
-    const fields = body.matchAll(/"([^"]+)"\s*:/g);
-    for (const [, key] of fields) if (isSensitiveKey(key)) return REDACTED;
-    return redactText(body);
+    return maskIncompleteJson(body);
   }
+}
+
+function maskIncompleteJson(body: string): string {
+  // XHR and state captures can stop inside a sensitive field.
+  for (const [, key] of body.matchAll(/"([^"]+)"\s*:/g)) {
+    if (isSensitiveKey(key)) return REDACTED;
+  }
+  return redactText(body);
 }
