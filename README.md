@@ -12,7 +12,7 @@ An MCP server that gives Claude (or any MCP host) real-time access to your runni
 - **True zero-config state access.** A runtime agent injected over the Chrome DevTools Protocol walks the React fiber tree to discover your Redux store — no SDK, no middleware, no exposing the store on a global. Reading AsyncStorage works the same way (native module proxy). Install the server, ask Claude about your state.
 - **Headless.** No desktop app to keep open, no toggle to remember. Works in fully autonomous agent workflows and CI.
 - **Secrets redacted by default.** Tokens, passwords, auth headers, and JWT-shaped strings are masked server-side before anything reaches the LLM (`MCP_RN_NO_REDACT=1` to opt out).
-- **Built for agent loops.** `clear_buffers` → reproduce → read. `wait_for_log` blocks until the app emits a matching log. `get_state_diff` shows exactly what changed between two moments.
+- **Built for agent loops.** `clear_buffers` → reproduce → read. `wait_for_log` blocks until the app emits a matching log. `get_state_diff` compares snapshots and reports up to 100 changed paths.
 
 ## How It Works
 
@@ -27,7 +27,7 @@ Claude / MCP Host
     └── SDK WebSocket ◄── mcp-rn-devtools-sdk        ← optional enhancer
 ```
 
-**Layer 1 — CDP + runtime agent (zero config):** Connects via Chrome DevTools Protocol through Metro's debugger proxy. Captures console logs, errors, warnings, and network requests, and injects a runtime agent that discovers Redux stores / React Navigation / React Query by walking the fiber tree, reads and writes AsyncStorage through the native module proxy, and records every dispatched action. Also provides JS evaluation, memory/CPU profiling, and source map resolution. **No app changes needed.**
+**Layer 1 — CDP + runtime agent (zero config):** Connects via Chrome DevTools Protocol through Metro's debugger proxy. Captures console logs, errors, warnings, and network requests, and injects a runtime agent that discovers Redux stores / React Navigation / React Query by walking the fiber tree, reads AsyncStorage through the native module proxy, and records actions dispatched through the discovered store. Also provides JS evaluation, memory/CPU profiling, and source map resolution. **No app changes needed.**
 
 **Layer 2 — SDK (optional enhancer):** Install `mcp-rn-devtools-sdk` for what the agent can't reach: Zustand/custom stores, MMKV, per-component render profiling, navigation timing, and a second capture channel that survives CDP drops.
 
@@ -73,6 +73,14 @@ Add to your `claude_desktop_config.json`:
 npm install -g mcp-rn-devtools
 mcp-rn-devtools --version
 ```
+
+### Upgrading from 0.5.x
+
+To pin this release, use `mcp-rn-devtools@0.6.0` as the package argument to `npx` and restart your MCP server. Run `health_check` to confirm the version and active app. If you use the optional SDK, upgrade it with `npm install --save-dev mcp-rn-devtools-sdk@0.6.0` and reload your development build.
+
+- `select_target` honors an explicit `metro_port`. If an app prefix matches multiple devices, choose a suggested `target_id` and `metro_port`. Switching targets resets captures and state diff baselines.
+- `get_navigation_timing` reports the interval between route changes, including time spent on the previous screen.
+- CDP stacks and CPU profiles now display one-based lines for `resolve_source_location`. Pass the line as shown.
 
 ## Quick Start
 
@@ -120,10 +128,12 @@ For a code-level investigation, try `find_modules({"search":"cart","include_expo
 
 | Tool | Source | Description |
 |------|--------|-------------|
-| `get_console_logs` | CDP + SDK | Console output with level filter and search; capped for the LLM by default, `full=true` for everything |
+| `get_console_logs` | CDP + SDK | Console output with level filter and search. Use `full=true` to show untruncated captured messages |
 | `get_errors` | CDP + SDK | JS errors and exceptions with stack traces (5 frames by default, `full=true` for all) |
 | `get_warnings` | CDP + SDK | LogBox warnings from console.warn, deduplicated across debugger reconnects |
 | `wait_for_log` | CDP + SDK | Block until a log matching a pattern appears — synchronize with app activity |
+
+Logs, errors and warnings return up to 50 entries by default. Use `limit` to change the count. `full=true` removes formatting limits and keeps the requested entry count.
 
 ### Network
 
@@ -156,7 +166,7 @@ Both tools accept `wait_ms` (0–30000, default 0). Clear the network buffer bef
 |------|--------|-------------|
 | `get_memory_usage` | CDP | Current heap usage (used / total / percentage) |
 | `take_heap_snapshot` | CDP | Heap snapshot summary with object counts and largest groups by shallow size |
-| `get_cpu_profile` | CDP | CPU profile for N seconds — hot functions sorted by self time |
+| `get_cpu_profile` | CDP | Hot functions sorted by self time. Pass `duration` in milliseconds (500–30000, default 5000) |
 | `force_gc` | CDP | Trigger garbage collection, return before/after heap comparison |
 | `get_render_profile` | SDK | Component render events — mount/update durations, slow renders |
 
@@ -233,9 +243,10 @@ The SDK serializes store snapshots only when a tool requests one.
 
 ### With MMKV
 
+Pass the same storage instance your app uses. It must expose `getAllKeys()` and `getString(key)`.
+
 ```tsx
-import { MMKV } from 'react-native-mmkv';
-const storage = new MMKV();
+import { storage } from './storage';
 
 <RNDevtoolsProvider mmkv={storage}>
   <YourApp />
@@ -263,6 +274,7 @@ import { RNDevtoolsProfiler } from 'mcp-rn-devtools-sdk';
 | `reduxMiddlewares` | `DevtoolsMiddleware[]` | Middlewares created via `createDevtoolsMiddleware()` |
 | `asyncStorage` | `AsyncStorageLike` | AsyncStorage instance (also available zero-config via agent) |
 | `mmkv` | `MMKVLike` | MMKV instance for storage reading |
+| `qaOverlay` | `boolean` | Enable on-device reports for a compatible extension such as tapfix |
 | `port` | `number` | WebSocket port (default: `8098`) |
 | `host` | `string` | Dev machine host — auto-detected from the bundle URL (`SourceCode.scriptURL`), works on emulators, physical devices, and `adb reverse` |
 

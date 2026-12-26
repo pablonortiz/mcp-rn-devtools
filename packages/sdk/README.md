@@ -38,7 +38,7 @@ import { RNDevtoolsProvider } from 'mcp-rn-devtools-sdk';
 
 A draggable **QA** button appears in development. Tap it, select a view, adjust the selected level in the hierarchy and add a note. The overlay sends the report over the SDK channel. Queueing, screenshots and `qa_*` tools require an extension that handles these messages, such as tapfix.
 
-The SDK masks sensitive prop names and values in `secureTextEntry` fields before sending the report. Review your note and any screenshots independently. Server-side redaction settings do not affect this step.
+The SDK masks values under sensitive prop names and the text of `secureTextEntry` fields before sending the report. Review your note and any screenshots independently. Server-side redaction settings do not affect this step.
 
 ### With Zustand / custom stores
 
@@ -54,9 +54,10 @@ The SDK serializes snapshots only on request. Use `get_app_state({"name":"auth",
 
 ### With MMKV
 
+Pass the same storage instance your app uses. It must expose `getAllKeys()` and `getString(key)`.
+
 ```tsx
-import { MMKV } from 'react-native-mmkv';
-const storage = new MMKV();
+import { storage } from './storage';
 
 <RNDevtoolsProvider mmkv={storage}>
   <App />
@@ -69,13 +70,17 @@ const storage = new MMKV();
 import { RNDevtoolsProvider } from 'mcp-rn-devtools-sdk';
 import { NavigationContainer, useNavigationContainerRef } from '@react-navigation/native';
 
-const navigationRef = useNavigationContainerRef();
+export default function Root() {
+  const navigationRef = useNavigationContainerRef();
 
-<RNDevtoolsProvider navigationRef={navigationRef}>
-  <NavigationContainer ref={navigationRef}>
-    <App />
-  </NavigationContainer>
-</RNDevtoolsProvider>
+  return (
+    <RNDevtoolsProvider navigationRef={navigationRef}>
+      <NavigationContainer ref={navigationRef}>
+        <App />
+      </NavigationContainer>
+    </RNDevtoolsProvider>
+  );
+}
 ```
 
 Use matching SDK and server builds to correlate navigation replies with individual requests during rapid transitions. The server also accepts legacy replies without request IDs.
