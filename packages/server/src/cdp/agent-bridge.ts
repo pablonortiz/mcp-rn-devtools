@@ -39,10 +39,11 @@ export interface AgentStorageResult {
 export class AgentBridge {
   private static readonly DISCOVERY_COOLDOWN_MS = 5000;
   private requestCounter = 0;
-  private lastEmptyDiscovery = 0;
+  private lastEmptyDiscovery = { stores: 0, navigation: 0 };
 
   async inject(cdp: CDPConnection): Promise<boolean> {
     try {
+      this.lastEmptyDiscovery = { stores: 0, navigation: 0 };
       const result = await this.rawEval(cdp, AGENT_SCRIPT);
       logger.info(`Runtime agent: ${result}`);
       return result === 'installed' || result === 'already-installed';
@@ -112,7 +113,7 @@ export class AgentBridge {
     state?: unknown;
     error?: string;
   } | null> {
-    await this.ensureDiscovered(cdp);
+    await this.ensureDiscovered(cdp, 'navigation');
     const json = await this.agentEval(cdp, `a.getNavigationJson()`);
     return json ? JSON.parse(json) : null;
   }
@@ -209,17 +210,14 @@ export class AgentBridge {
     return { done: true, ok: false, error: `${label} timed out after ${timeoutMs}ms` };
   }
 
-  /**
-   * Runs discovery if no stores are registered yet (app may render after
-   * connect). Apps without a store would otherwise re-walk the fiber tree on
-   * every call, so a failed discovery is not retried for a few seconds.
-   */
-  private async ensureDiscovered(cdp: CDPConnection): Promise<void> {
+  private async ensureDiscovered(cdp: CDPConnection, feature: 'stores' | 'navigation' = 'stores'): Promise<void> {
     const summary = await this.summary(cdp);
-    if (summary && summary.stores.length > 0) return;
-    if (Date.now() - this.lastEmptyDiscovery < AgentBridge.DISCOVERY_COOLDOWN_MS) return;
+    if (feature === 'navigation' ? summary?.navigation : summary?.stores.length) return;
+    if (Date.now() - this.lastEmptyDiscovery[feature] < AgentBridge.DISCOVERY_COOLDOWN_MS) return;
     const report = await this.discover(cdp).catch(() => null);
-    if (!report || report.stores.length === 0) this.lastEmptyDiscovery = Date.now();
+    if (feature === 'navigation' ? !report?.navigation : !report?.stores.length) {
+      this.lastEmptyDiscovery[feature] = Date.now();
+    }
   }
 
   /**

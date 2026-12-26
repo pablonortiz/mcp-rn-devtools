@@ -50,8 +50,8 @@ function walk(
   for (const key of keys) {
     if (entries.length >= MAX_DIFF_ENTRIES) return;
     const childPath = path ? `${path}.${key}` : key;
-    const inBefore = key in beforeObj;
-    const inAfter = key in afterObj;
+    const inBefore = Object.hasOwn(beforeObj, key);
+    const inAfter = Object.hasOwn(afterObj, key);
 
     if (!inBefore) {
       entries.push({ path: childPath, kind: 'added', after: summarize(afterObj[key]) });

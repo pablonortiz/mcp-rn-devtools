@@ -48,3 +48,8 @@ describe('diffStates', () => {
     expect(diff[0].path).toBe('(root)');
   });
 });
+
+it('distinguishes own fields from inherited object properties', () => {
+  expect(diffStates({}, { toString: 'label' })).toEqual([{ path: 'toString', kind: 'added', after: 'label' }]);
+  expect(diffStates({ constructor: 'label' }, {})).toEqual([{ path: 'constructor', kind: 'removed', before: 'label' }]);
+});

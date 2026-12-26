@@ -6,6 +6,13 @@ import { resolvePath } from '../managers/state-manager.js';
 import { pruneValue } from '../utils/prune.js';
 import { redactAtPath, redactText } from '../utils/redact.js';
 
+interface StateQuery {
+  name?: string;
+  path?: string;
+  paths?: string[];
+  depth: number;
+}
+
 export function registerGetAppState(
   server: ToolRegistrar,
   cm: ConnectionManager,
@@ -23,57 +30,50 @@ export function registerGetAppState(
         .describe('Levels of nesting to expand — deeper levels are summarized'),
     },
     { readOnlyHint: true },
-    async ({ name, path, paths, depth }) => {
-      if (path && paths) return { ...text('Pass either path or paths, not both.'), isError: true };
+    async (query) => {
+      if (query.path && query.paths) return { ...text('Pass either path or paths, not both.'), isError: true };
       if (cm.sdkConnected) {
-        const snapshot = await sdkBridge.getAppState(name);
-        if (snapshot && paths) {
-          const fields = paths.map((field) => ({ data: pruneValue(resolvePath(snapshot.state, field), depth) }));
-          return formatFields(snapshot.name, paths, fields, 'sdk');
-        }
-        if (snapshot && path) {
-          const value = resolvePath(snapshot.state, path);
-          if (value === undefined) return text(`Path "${path}" not found in store "${snapshot.name}".`);
-          return formatState(pruneValue(value, depth), [], snapshot.name, path, 'sdk');
-        }
-        if (snapshot) {
-          const result = cm.stateManager.getState(name, undefined, depth);
-          if (result.found) return formatState(result.data, result.stores, name, undefined, 'sdk');
-        }
+        const result = await readSdkState(cm, sdkBridge, query);
+        if (result) return result;
       }
-
-      if (cm.connected) {
-        const result = await cm.agentBridge.getState(cm.cdp, name, paths ?? path, depth);
-        if (result?.error) return { ...text(`Store read failed: ${redactText(result.error)}`), isError: true };
-        if (result?.found && !result.missing) {
-          const store = result.store ?? 'redux';
-          if (paths) {
-            if (!result.fields) return { ...text('Reconnect to update the runtime agent.'), isError: true };
-            return formatFields(store, paths, result.fields, 'agent');
-          }
-          if (!path) cm.stateManager.addSnapshot({ name: store, state: result.data, timestamp: Date.now() });
-          return formatState(result.data, result.stores, store, path, 'agent');
-        }
-
-        if (result?.missing) {
-          return text(`Path "${path}" not found in store "${result.store}".`);
-        }
-
-        const stores = result?.stores ?? [];
-        if (name && stores.length > 0) {
-          return text(`Store "${name}" not found. Available stores: ${stores.join(', ')}`);
-        }
-        return text(
-          'No Redux store discovered in the app. If the app uses Zustand or a custom store, ' +
-            'install mcp-rn-devtools-sdk and pass it via the stateManagers prop.',
-        );
-      }
-
-      return text(
-        'Not connected to a React Native app. Make sure Metro is running and the app is active.',
-      );
+      if (cm.connected) return readAgentState(cm, query);
+      return text('Not connected to a React Native app. Run health_check.');
     },
   );
+}
+
+async function readSdkState(cm: ConnectionManager, bridge: SDKBridgeServer, query: StateQuery) {
+  const { name, path, paths, depth } = query;
+  const snapshot = await bridge.getAppState(name);
+  if (!snapshot) return null;
+  if (paths) {
+    const fields = paths.map((field) => ({ data: pruneValue(resolvePath(snapshot.state, field), depth) }));
+    return formatFields(snapshot.name, paths, fields, 'sdk');
+  }
+  if (path) {
+    const value = resolvePath(snapshot.state, path);
+    if (value === undefined) return text(`Path "${path}" not found in store "${snapshot.name}".`);
+    return formatState(pruneValue(value, depth), [], snapshot.name, path, 'sdk');
+  }
+  const result = cm.stateManager.getState(name, undefined, depth);
+  return result.found ? formatState(result.data, result.stores, name, undefined, 'sdk') : null;
+}
+
+async function readAgentState(cm: ConnectionManager, { name, path, paths, depth }: StateQuery) {
+  const result = await cm.agentBridge.getState(cm.cdp, name, paths ?? path, depth);
+  if (result?.error) return { ...text(`Store read failed: ${redactText(result.error)}`), isError: true };
+  if (!result?.found) {
+    if (name && result?.stores.length) return text(`Store "${name}" not found. Available stores: ${result.stores.join(', ')}`);
+    return text('No Redux store discovered. For Zustand or custom stores, pass stateManagers to the SDK provider.');
+  }
+  const store = result.store ?? 'redux';
+  if (result.missing) return text(`Path "${path}" not found in store "${store}".`);
+  if (paths) {
+    if (!result.fields) return { ...text('Reconnect to update the runtime agent.'), isError: true };
+    return formatFields(store, paths, result.fields, 'agent');
+  }
+  if (!path) cm.stateManager.addSnapshot({ name: store, state: result.data, timestamp: Date.now() });
+  return formatState(result.data, result.stores, store, path, 'agent');
 }
 
 function formatFields(store: string, paths: string[], fields: Array<{ data?: unknown }>, source: string) {

@@ -88,7 +88,7 @@ async function fetchCurrentState(
   store?: string,
 ): Promise<{ name: string; state: unknown } | null> {
   if (cm.sdkConnected) {
-    const snapshot = (await sdkBridge.getAppState(store)) as { name: string; state: unknown } | null;
+    const snapshot = await sdkBridge.getAppState(store);
     if (snapshot) return { name: snapshot.name, state: snapshot.state };
   }
 

@@ -147,3 +147,16 @@ describe('AgentBridge', () => {
     expect(AGENT_SCRIPT).toContain(AGENT_GLOBAL_KEY);
   });
 });
+
+it('discovers a navigator mounted after the store was found', async () => {
+  let mounted = false;
+  const connection = createMockCDP({
+    'a.summaryJson()': () => JSON.stringify({ stores: ['redux'], navigation: false }),
+    'a.discover()': () => {
+      mounted = true;
+      return JSON.stringify({ stores: ['redux'], navigation: true });
+    },
+    'a.getNavigationJson()': () => JSON.stringify({ found: mounted }),
+  });
+  expect((await new AgentBridge().getNavigation(connection as never))?.found).toBe(true);
+});
