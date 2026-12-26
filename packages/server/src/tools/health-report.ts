@@ -15,7 +15,7 @@ import type { InstanceRecord } from '../ownership/instance-registry.js';
 import type { ToolContext } from './index.js';
 import { readDevServerHint, type DevServerHint } from '../utils/dev-server-hint.js';
 import { isNewerVersion, latestPublishedVersion } from '../utils/update-check.js';
-import { redactionEnabled } from '../utils/redact.js';
+import { redactBody, redactionEnabled } from '../utils/redact.js';
 import { SERVER_VERSION } from '../utils/version.js';
 import { truncateText } from '../utils/text.js';
 
@@ -93,6 +93,7 @@ async function statusLines(
     `Redaction: ${redactionEnabled() ? 'on' : 'OFF (MCP_RN_NO_REDACT=1)'}`,
     `Uptime: ${Math.round(cm.uptime / 1000)}s`,
   ];
+  if (sdkBridge.connectedApp && !cm.sdkConnected) lines.push('SDK ignored because it belongs to another app.');
   if (others.length > 0) lines.push('Other instances:', ...others.map(describeInstance));
   return lines;
 }
@@ -142,7 +143,7 @@ function counters(cm: ConnectionManager): string[] {
 }
 
 function formatRecentError(error: ErrorEntry): string {
-  return `  [${new Date(error.timestamp).toISOString()}] ${truncateText(error.message, RECENT_ERROR_CHARS)}`;
+  return `  [${new Date(error.timestamp).toISOString()}] ${truncateText(redactBody(error.message), RECENT_ERROR_CHARS)}`;
 }
 
 async function diagnoseDisconnection(

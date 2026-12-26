@@ -8,7 +8,7 @@ export function registerGetWarnings(server: ToolRegistrar, cm: ConnectionManager
     'get_warnings',
     'Get LogBox warnings from the running React Native app. These are captured via console.warn.',
     {
-      limit: z.number().optional().default(50).describe('Max number of entries to return'),
+      limit: z.number().int().positive().optional().default(50).describe('Max number of entries to return'),
       since: z.number().optional().describe('Only return entries after this timestamp (ms)'),
       search: z.string().optional().describe('Search string to filter warning messages'),
       full: z.boolean().optional().default(false).describe(FULL_PARAM_DESCRIPTION),

@@ -1,3 +1,4 @@
+import { redactBody } from '../utils/redact.js';
 import { z } from 'zod';
 import type { ToolRegistrar } from './registrar.js';
 import type { ConnectionManager } from '../managers/connection-manager.js';
@@ -18,7 +19,7 @@ export function registerGetStorageKeys(
         .default('async-storage')
         .describe('Storage backend to query'),
       search: z.string().optional().describe('Filter keys containing this string'),
-      limit: z.number().optional().default(100).describe('Max number of keys to return'),
+      limit: z.number().int().positive().optional().default(100).describe('Max number of keys to return'),
     },
     { readOnlyHint: true },
     async ({ backend, search, limit }) => {
@@ -31,17 +32,21 @@ export function registerGetStorageKeys(
       // Zero-config agent fallback (AsyncStorage via native module proxy)
       if (!keys && backend === 'async-storage' && cm.connected) {
         const result = await cm.agentBridge.storageOp(cm.cdp, 'keys');
+        if (result.error) return { isError: true, content: [{ type: 'text', text: redactBody(result.error) }] };
         if (result.ok && Array.isArray(result.value)) {
           keys = result.value as string[];
         }
       }
 
       if (!keys) {
-        const hint = backend === 'mmkv'
+        const hint = cm.sdkConnected
+          ? `The SDK did not return a ${backend} result. Check the storage connector.`
+          : backend === 'mmkv'
           ? 'MMKV requires SDK connection. Install mcp-rn-devtools-sdk and pass mmkv prop to <RNDevtoolsProvider>.'
           : 'Not connected. Make sure Metro is running and the app is active.';
 
         return {
+          isError: true,
           content: [{ type: 'text', text: `Could not retrieve storage keys. ${hint}` }],
         };
       }

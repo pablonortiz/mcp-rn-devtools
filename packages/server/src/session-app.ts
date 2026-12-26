@@ -40,7 +40,8 @@ export function detectSessionApp(cwd: string = process.cwd(), env: NodeJS.Proces
 
 export function matchesSessionApp(appId: string | undefined, ids: string[]): boolean {
   if (!appId) return false;
-  return ids.some((id) => appId === id || appId.startsWith(`${id}.`));
+  const identifier = appId.split(' (', 1)[0];
+  return ids.some((id) => identifier === id || identifier.startsWith(`${id}.`));
 }
 
 function idsFromFile(file: string, pattern: RegExp): string[] {

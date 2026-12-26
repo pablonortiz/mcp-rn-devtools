@@ -31,7 +31,7 @@ export class LogManager extends EventEmitter {
 
     const message = formatConsoleArgs(params.args);
     if (isHermesClientNotice(message)) return null;
-    if (this.replay.isDuplicate({ timestamp: params.timestamp, message })) return null;
+    if (this.replay.isDuplicate({ timestamp: params.timestamp, message: `${params.type}|${message}` })) return null;
 
     const entry: ConsoleLogEntry = {
       id: `cdp-log-${++this.idCounter}`,
@@ -82,7 +82,8 @@ export class LogManager extends EventEmitter {
     return entries;
   }
 
-  clear(): void {
+  clear(resetReplay = false): void {
+    if (resetReplay) this.replay = new ReplayFilter();
     this.buffer = [];
   }
 

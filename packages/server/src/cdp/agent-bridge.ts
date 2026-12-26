@@ -152,15 +152,7 @@ export class AgentBridge {
     );
     if (kick === null) return { done: true, ok: false, error: 'agent not available' };
 
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 150));
-      const json = await this.agentEval(cdp, `a.readResultJson(${JSON.stringify(id)})`);
-      if (!json) continue;
-      const result = JSON.parse(json) as AgentStorageResult;
-      if (result.done) return result;
-    }
-    return { done: true, ok: false, error: `storage ${op} timed out after ${timeoutMs}ms` };
+    return this.pollResult(cdp, id, timeoutMs, `storage ${op}`);
   }
 
   /**
@@ -204,12 +196,15 @@ export class AgentBridge {
     label: string,
   ): Promise<AgentStorageResult> {
     const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 120));
+    while (true) {
       const json = await this.agentEval(cdp, `a.readResultJson(${JSON.stringify(id)})`);
-      if (!json) continue;
-      const result = JSON.parse(json) as AgentStorageResult;
-      if (result.done) return result;
+      if (json) {
+        const result = JSON.parse(json) as AgentStorageResult;
+        if (result.done) return result;
+      }
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      await new Promise((resolve) => setTimeout(resolve, Math.min(remaining, 120)));
     }
     return { done: true, ok: false, error: `${label} timed out after ${timeoutMs}ms` };
   }

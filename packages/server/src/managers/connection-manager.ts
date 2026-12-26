@@ -323,8 +323,8 @@ export class ConnectionManager extends EventEmitter {
   }
 
   clearCaptures(): void {
-    this.logManager.clear();
-    this.errorManager.clear();
+    this.logManager.clear(true);
+    this.errorManager.clear(true);
     this.networkManager.clear();
     this.actionManager.clear();
     this.stateManager.clear();

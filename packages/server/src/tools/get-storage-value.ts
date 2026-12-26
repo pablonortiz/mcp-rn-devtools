@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { ToolRegistrar } from './registrar.js';
 import type { ConnectionManager } from '../managers/connection-manager.js';
 import type { SDKBridgeServer } from '../sdk-bridge/sdk-server.js';
-import { redactStorageValue } from '../utils/redact.js';
+import { redactBody, redactStorageValue } from '../utils/redact.js';
 
 export function registerGetStorageValue(
   server: ToolRegistrar,
@@ -32,17 +32,21 @@ export function registerGetStorageValue(
       // Zero-config agent fallback (AsyncStorage via native module proxy)
       if (value === undefined && backend === 'async-storage' && cm.connected) {
         const result = await cm.agentBridge.storageOp(cm.cdp, 'get', key);
-        if (result.ok !== undefined && result.error === null) {
+        if (result.error) return { isError: true, content: [{ type: 'text', text: redactBody(result.error) }] };
+        if (result.ok) {
           value = (result.value as string | null) ?? null;
         }
       }
 
       if (value === undefined) {
-        const hint = backend === 'mmkv'
+        const hint = cm.sdkConnected
+          ? `The SDK did not return a ${backend} result. Check the storage connector.`
+          : backend === 'mmkv'
           ? 'MMKV requires SDK connection. Install mcp-rn-devtools-sdk and pass mmkv prop to <RNDevtoolsProvider>.'
           : 'Not connected. Make sure Metro is running and the app is active.';
 
         return {
+          isError: true,
           content: [{ type: 'text', text: `Could not read storage value. ${hint}` }],
         };
       }

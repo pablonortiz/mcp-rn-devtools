@@ -27,7 +27,7 @@ export class ErrorManager extends EventEmitter {
     if (params.type !== 'error' && params.type !== 'warning') return;
 
     const message = formatConsoleArgs(params.args);
-    if (this.replay.isDuplicate({ timestamp: params.timestamp, message })) return;
+    if (this.replay.isDuplicate({ timestamp: params.timestamp, message: `${params.type}|${message}` })) return;
 
     const kind = params.type === 'error' ? 'err' : 'warn';
     const entry: ErrorEntry = {
@@ -79,7 +79,8 @@ export class ErrorManager extends EventEmitter {
     return this.errors.slice(-count);
   }
 
-  clear(): void {
+  clear(resetReplay = false): void {
+    if (resetReplay) this.replay = new ReplayFilter();
     this.errors = [];
     this.warnings = [];
   }

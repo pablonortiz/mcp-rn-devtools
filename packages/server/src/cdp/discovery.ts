@@ -41,7 +41,11 @@ export async function probeMetro(
         signal: AbortSignal.timeout(timeoutMs),
       });
       if (!response.ok) continue;
-      const targets: CDPTarget[] = await response.json();
+      const payload: unknown = await response.json();
+      if (!Array.isArray(payload)) continue;
+      const targets = payload.filter((target): target is CDPTarget =>
+        typeof target?.id === 'string' && typeof target.title === 'string' &&
+        typeof target.webSocketDebuggerUrl === 'string' && /^wss?:\/\//.test(target.webSocketDebuggerUrl));
       logger.debug(`Found ${targets.length} targets from ${url}`);
       return { reachable: true, targets };
     } catch {
