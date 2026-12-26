@@ -5,6 +5,8 @@ import type { ConnectionManager } from '../managers/connection-manager.js';
 import type { NetworkQuery } from '../managers/network-manager.js';
 
 export const networkFilters = {
+  full: z.boolean().default(false)
+    .describe('Show captured text bodies up to 4096 characters each and remove the overall output cap. For get_network_requests also enable verbose.'),
   limit: entryLimit.default(50).describe('Newest matching requests to return'),
   since: z.number().optional().describe('Minimum request start time on the device (ms)'),
   search: z.string().optional().describe('Case-insensitive URL substring'),

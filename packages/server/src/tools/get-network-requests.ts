@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { ToolRegistrar } from './registrar.js';
 import type { ConnectionManager } from '../managers/connection-manager.js';
 import { redactHeaders, redactText } from '../utils/redact.js';
-import { FULL_PARAM_DESCRIPTION, formatBody, renderEntries } from './entry-format.js';
+import { formatBody, renderEntries } from './entry-format.js';
 
 export function registerGetNetworkRequests(server: ToolRegistrar, cm: ConnectionManager): void {
   server.tool(
@@ -13,7 +13,6 @@ export function registerGetNetworkRequests(server: ToolRegistrar, cm: Connection
       ...networkFilters,
       verbose: z.boolean().optional().default(false)
         .describe('Include request/response headers and truncated bodies'),
-      full: z.boolean().optional().default(false).describe(FULL_PARAM_DESCRIPTION),
     },
     { readOnlyHint: true },
     async ({ full, verbose, wait_ms, ...filters }, { signal }) => {

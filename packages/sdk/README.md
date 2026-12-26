@@ -4,11 +4,11 @@
 
 > **You probably don't need this package.** The MCP server works zero-config: it discovers Redux stores, reads AsyncStorage, records dispatched actions, and inspects React Navigation by injecting a runtime agent over CDP — with no changes to your app. Install this SDK only for what the agent can't reach:
 
-- **QA capture overlay** — `qaOverlay` mounts a draggable QA button: tap any element on screen, annotate what's wrong, and the report (element + note + runtime context + screenshot) lands in a queue the MCP tools expose to your coding agent
+- **QA capture overlay** — select and annotate a view for a compatible extension such as [tapfix](https://www.npmjs.com/package/tapfix)
 - **Zustand / custom stores** — stores living in closures aren't discoverable from outside
 - **MMKV** — pass your instance for key/value reading
 - **Per-component render profiling** — `<RNDevtoolsProfiler>` wrapper
-- **Navigation timing** — screen transition metrics over time
+- **Navigation timing** — elapsed time between route changes, including time on the previous screen
 - **A second capture channel** for logs/errors/network that survives CDP drops
 
 ## Installation
@@ -36,12 +36,7 @@ import { RNDevtoolsProvider } from 'mcp-rn-devtools-sdk';
 </RNDevtoolsProvider>
 ```
 
-A draggable **QA** button appears in dev builds. Tapping it enters selection mode: tap any
-element (the selection snaps to the touched view — arrows walk up/down the component
-hierarchy), write what's wrong, and send it as **Guardar** (queue it) or **Corregir ya**
-(fix now). The server enriches the report with navigation, app state, recent
-actions/network/logs/errors and a device screenshot, and persists it to
-`.qa-reports/pending/<id>/` where the `qa_*` MCP tools pick it up.
+A draggable **QA** button appears in development. Tap it, select a view, adjust the selected level in the hierarchy and add a note. The overlay sends the report over the SDK channel. Queueing, screenshots and `qa_*` tools require an extension that handles these messages, such as tapfix.
 
 ### With Zustand / custom stores
 
@@ -53,7 +48,7 @@ const useAuthStore = create((set) => ({ /* ... */ }));
 </RNDevtoolsProvider>
 ```
 
-State snapshots are pull-only: serialized only when a tool asks — zero overhead while idle.
+The SDK serializes snapshots only on request. Use `get_app_state({"name":"auth","paths":["user.id","isLoggedIn"]})` to read multiple fields together.
 
 ### With MMKV
 
@@ -81,11 +76,25 @@ const navigationRef = useNavigationContainerRef();
 </RNDevtoolsProvider>
 ```
 
-The dev machine host is auto-detected from the bundle URL (`SourceCode.scriptURL`) — works on emulators, physical devices, and `adb reverse` without configuration.
+Use matching SDK and server builds to correlate navigation replies with individual requests during rapid transitions. The server also accepts legacy replies without request IDs.
+
+### Connection and render profiling
+
+The provider reads the dev machine host from the bundle URL (`SourceCode.scriptURL`). Override it with `host` if needed. Its `port` must match the server's `SDK_PORT` (default 8098). For two devices running the same app, use different ports for each pair.
+
+The provider profiles the root and keeps the app mounted when the socket reconnects. To inspect a subtree, import `RNDevtoolsProfiler` and wrap it inside the provider.
+
+```tsx
+<RNDevtoolsProvider>
+  <RNDevtoolsProfiler id="Cart">
+    <Cart />
+  </RNDevtoolsProfiler>
+</RNDevtoolsProvider>
+```
 
 ## Production Safety
 
-The SDK checks `__DEV__` at the top level. In production builds, `<RNDevtoolsProvider>` renders only its children with zero overhead. Metro's dead code elimination removes the dev implementation.
+When `__DEV__` is false, the provider renders only its children. It does not connect or install interceptors.
 
 ## License
 

@@ -22,15 +22,7 @@ import { SERVER_VERSION } from '../utils/version.js';
 const REBIND_DELAY_MS = 500;
 const TAKEOVER_TIMEOUT_MS = 2000;
 
-/**
- * Emits 'sdk-message' with any message type it does not handle itself, so
- * extensions (e.g. tapfix's QA capture loop) can speak over the same channel;
- * reply with sendToClient().
- *
- * Holding the SDK port also marks which instance owns the single Hermes
- * debugger: newest-instance-wins on start, and a yielded instance takes it
- * back with reclaim() when its own session needs it.
- */
+/** Shares the SDK socket with extensions via sdk-message and sendToClient(). Debugger ownership is per target. */
 export class SDKBridgeServer extends EventEmitter {
   private wss: WebSocketServer | null = null;
   private client: WebSocket | null = null;

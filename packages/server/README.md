@@ -71,6 +71,7 @@ Add to your `claude_desktop_config.json`:
 
 ```bash
 npm install -g mcp-rn-devtools
+mcp-rn-devtools --version
 ```
 
 ## Quick Start
@@ -84,6 +85,17 @@ npm install -g mcp-rn-devtools
    - *"Dispatch auth/logout and show me the state diff"*
    - *"Profile the CPU for 3 seconds and show me the hot functions"*
 
+### Reproduce a request and inspect the result
+
+Use these MCP tool names and arguments in your host. Replace the app id and paths with your own.
+
+1. Run `select_target({"app":"com.example.orders","metro_port":8082})`. An explicit port restricts the search to that Metro, even outside the default range. If several devices match, use the suggested `target_id` with `metro_port`.
+2. Run `clear_buffers({"buffers":["network","actions","state"]})` and then `get_state_diff({})` to record a baseline.
+3. Reproduce the issue. Call `get_network_requests({"search":"/orders","method":"POST","status":403,"wait_ms":5000,"verbose":true})`. Existing matches return immediately. With no match, the tool waits up to five seconds for a response.
+4. Compare `get_state_diff({})` and `get_action_log({})`. Read related fields together with `get_app_state({"paths":["cart.items.0.id","cart.total"]})`. Each field comes from one snapshot. Missing paths show `[missing]`, distinct from `null` and `false`.
+
+For a code-level investigation, try `find_modules({"search":"cart","include_exports":true})` before `evaluate_js`. It uses the development bundle's `__r.getModules()` registry. It lists module IDs and paths without requiring the modules, and up to 30 enumerable export names for each initialized module. Use `offset` to page through matches (`limit` defaults to 20, maximum 50).
+
 ## Available Tools
 
 > **Source legend:** **agent** = zero config, injected via CDP. **CDP** = zero config, protocol-level. **SDK** = requires `mcp-rn-devtools-sdk` in the app. Read-only tools are annotated with `readOnlyHint` so MCP hosts can auto-allow them.
@@ -92,7 +104,7 @@ npm install -g mcp-rn-devtools
 
 | Tool | Source | Description |
 |------|--------|-------------|
-| `get_app_state` | agent + SDK | Redux store state with dot-path access and depth control. Stores discovered automatically |
+| `get_app_state` | agent + SDK | Inspect a store with depth control. Pass one dot-separated `path` or 1–20 `paths` |
 | `get_state_diff` | agent + SDK | What changed in the store since the last call (baseline → diff workflow) |
 | `get_action_log` | agent + SDK | Dispatched actions with duration and changed slices — recorded automatically, no middleware |
 | `dispatch_action` | agent | Dispatch a Redux action to reproduce states or trigger flows |
@@ -108,40 +120,42 @@ npm install -g mcp-rn-devtools
 
 | Tool | Source | Description |
 |------|--------|-------------|
-| `get_console_logs` | CDP + SDK | Console output with level filter and search |
-| `get_errors` | CDP + SDK | JS errors and exceptions with stack traces |
-| `get_warnings` | CDP + SDK | LogBox warnings from console.warn |
+| `get_console_logs` | CDP + SDK | Console output with level filter and search; capped for the LLM by default, `full=true` for everything |
+| `get_errors` | CDP + SDK | JS errors and exceptions with stack traces (5 frames by default, `full=true` for all) |
+| `get_warnings` | CDP + SDK | LogBox warnings from console.warn, deduplicated across debugger reconnects |
 | `wait_for_log` | CDP + SDK | Block until a log matching a pattern appears — synchronize with app activity |
 
 ### Network
 
 | Tool | Source | Description |
 |------|--------|-------------|
-| `get_network_requests` | CDP + SDK | HTTP requests; `verbose` adds headers/bodies with secrets redacted |
-| `get_failed_requests` | CDP + SDK | Requests with status >= 400 or network errors |
+| `get_network_requests` | CDP + SDK | HTTP requests filtered by URL substring (`search`), `method` and `status`. `verbose` includes headers and bodies |
+| `get_failed_requests` | CDP + SDK | HTTP errors (status ≥ 400) and transport failures with the same filters |
+
+Both tools accept `wait_ms` (0–30000, default 0). Clear the network buffer before reproducing to exclude earlier matches. Text bodies are captured up to 4096 characters each. The default output shows up to 500 characters per body. `full=true` lifts the output limit within the captured data. Use `verbose=true` as well for `get_network_requests`.
 
 ### Diagnostics
 
 | Tool | Source | Description |
 |------|--------|-------------|
-| `health_check` | — | Connection status, discovered stores, counts — plus actionable diagnosis when disconnected |
-| `list_targets` | — | Debuggable targets registered with Metro (multi-device) |
-| `select_target` | — | Pin a specific target when several devices/apps are connected |
-| `clear_buffers` | — | Reset captured data before reproducing a scenario |
+| `health_check` | — | Verdict first — `READY` or `BLOCKED: cause → fix` — then version, debugger owner, stores, counts |
+| `list_targets` | — | Targets on every Metro port (8081–8085) with who holds each one (→ this instance, ⊙ another instance, ✗ library runtime) |
+| `select_target` | — | Pin a main runtime by `target_id` or `app` id prefix, optionally scoped to `metro_port`. Other instances holding this target yield |
+| `clear_buffers` | — | Reset all captures or selected `buffers` (logs, errors, network, actions, state, renders, navigation) |
 
 ### Navigation
 
 | Tool | Source | Description |
 |------|--------|-------------|
 | `get_navigation_state` | agent + SDK | Current route and stack (React Navigation), discovered automatically |
-| `get_navigation_timing` | SDK | Screen transition timing with per-route summary |
+| `get_navigation_timing` | SDK | Elapsed time between route changes, including time on the previous screen. Requires `navigationRef` |
 
 ### Memory & Performance
 
 | Tool | Source | Description |
 |------|--------|-------------|
 | `get_memory_usage` | CDP | Current heap usage (used / total / percentage) |
-| `take_heap_snapshot` | CDP | Heap snapshot summary — object count, top retainers by size |
+| `take_heap_snapshot` | CDP | Heap snapshot summary with object counts and largest groups by shallow size |
 | `get_cpu_profile` | CDP | CPU profile for N seconds — hot functions sorted by self time |
 | `force_gc` | CDP | Trigger garbage collection, return before/after heap comparison |
 | `get_render_profile` | SDK | Component render events — mount/update durations, slow renders |
@@ -150,17 +164,40 @@ npm install -g mcp-rn-devtools
 
 | Tool | Source | Description |
 |------|--------|-------------|
-| `evaluate_js` | CDP | Execute JavaScript in the app's global scope |
+| `find_modules` | CDP | Find Metro modules by path, optionally listing export names |
+| `evaluate_js` | CDP | Execute JavaScript in the app. `global` and `globalThis` both work, `await_promise` settles Promises in-app |
 | `resolve_source_location` | CDP | Resolve bundled line:column to original source via Metro source maps |
+
+### Building on top of the core
+
+The server exports its building blocks (`ConnectionManager`, `SDKBridgeServer`, the injected agent bridge, adb helpers) so tools can extend it **in the same process** — Hermes admits a single debugger, so extensions must share the CDP session rather than compete for it. Unrecognized SDK-channel messages are re-emitted as `sdk-message` events, and `sendToClient()` lets extensions answer.
+
+The first product built this way is [**tapfix**](https://www.npmjs.com/package/tapfix): a live QA loop for React Native (mark issues on-device or from a cockpit web UI, and an embedded coding agent fixes them on the fly). Its MCP server is a superset of this one.
+
+## Multiple sessions and multiple apps
+
+Hermes admits **one** debugger per app instance, and every Claude Code session starts its own `mcp-rn-devtools` process. Ownership is settled **per app on a device**, not per machine:
+
+- **Sessions on different apps coexist.** Two emulators, two apps, two sessions: each holds its own debugger. Instances register in `~/.mcp-rn-devtools/instances/` and ask each other to yield through a per-instance control endpoint — only the one holding *that* app is asked.
+- **The debugger follows the session in use** for the *same* app. An instance attaches on its first tool call (`lazy`, the default); if a sibling holds that app, it yields and gets it back on its own next tool call. An instance kicked by a sibling does not fight back.
+- **A session attaches to its own app.** The server reads the app id from the repo it runs in (`android/app/build.gradle` `applicationId`, the iOS bundle id, or Expo's `app.json`; `MCP_RN_APP` overrides) and finds that app across Metro ports 8081–8085 — a session in one app's repo attaches to that app even while another app runs on 8081. `select_target` also takes an `app` id.
+- **No orphans.** The server exits when its MCP client goes away (stdin closes or the parent process dies).
+- `health_check` shows the session app, who holds the debugger, the other instances and their apps, and who serves the SDK channel. `list_targets` marks targets held by other instances with ⊙.
+
+Selecting another app or device resets captures and state diff baselines. If a reload changes the runtime ID, a pinned session uses the app and device identity to reconnect.
+
+The optional SDK channel checks the app id from its handshake against the selected app when both are available. Two devices running the same app can share that id. Give each pair of server and SDK its own matching `SDK_PORT` and provider `port` when you need separate SDK streams.
+
+Extensions that record continuously (tapfix) opt into `connectMode: 'eager'`. Instances older than 0.5 (no registry) are still asked to yield over the SDK port.
 
 ## Secret Redaction
 
-Every tool that outputs app data (state, storage values, network headers/bodies, action payloads) masks secrets **server-side, before the data reaches the LLM**:
+The server masks recognizable secrets in tool output, including state paths and diffs, persisted JSON, network URLs, headers and bodies, logs and evaluation results.
 
 - Values under sensitive keys (`token`, `password`, `authorization`, `apiKey`, `session`, `cookie`, …) → `[REDACTED]`
 - JWT-shaped strings and `Bearer …` tokens anywhere in text → masked
 
-Redaction is a blocklist (defence in depth, not a guarantee) — audit what your app stores before pointing any LLM at it. Opt out with `MCP_RN_NO_REDACT=1`.
+Redaction uses a blocklist. An opaque string returned on its own, such as the result of evaluating an expression, can lack the field name needed to recognize it. Review sensitive output before sharing. Set `MCP_RN_NO_REDACT=1` to disable masking.
 
 ## SDK Setup (optional)
 
@@ -192,7 +229,7 @@ const useAuthStore = create((set) => ({ /* ... */ }));
 </RNDevtoolsProvider>
 ```
 
-State snapshots are **pull-only**: they're serialized only when a tool asks, so the SDK adds zero overhead while idle.
+The SDK serializes store snapshots only when a tool requests one.
 
 ### With MMKV
 
@@ -206,6 +243,8 @@ const storage = new MMKV();
 ```
 
 ### Per-Component Render Profiling
+
+Wrap a subtree inside `RNDevtoolsProvider`. The profiler uses the provider’s connection.
 
 ```tsx
 import { RNDevtoolsProfiler } from 'mcp-rn-devtools-sdk';
@@ -227,15 +266,19 @@ import { RNDevtoolsProfiler } from 'mcp-rn-devtools-sdk';
 | `port` | `number` | WebSocket port (default: `8098`) |
 | `host` | `string` | Dev machine host — auto-detected from the bundle URL (`SourceCode.scriptURL`), works on emulators, physical devices, and `adb reverse` |
 
-> The SDK automatically strips itself from production builds via `__DEV__` checks — zero overhead in release.
+> In production the provider renders its children without opening a socket or installing interceptors.
 
 ## Configuration
 
 | Environment Variable | Default | Description |
 |---------------------|---------|-------------|
-| `METRO_PORT` | `8081` | Metro bundler port |
-| `SDK_PORT` | `8098` | SDK WebSocket port |
+| `METRO_PORT` | `8081` | Metro bundler port (when it has no app, ports 8082–8085 are checked too) |
+| `SDK_PORT` | `8098` | SDK WebSocket port. Match the provider’s `port` prop |
+| `MCP_RN_CONNECT` | `lazy` | `lazy` attaches on the first tool call; `eager` attaches at startup |
+| `MCP_RN_APP` | from the repo | App id prefix(es) this session works on, comma-separated (overrides the cwd detection) |
+| `MCP_RN_STATE_DIR` | `~/.mcp-rn-devtools/instances` | Where instances register themselves for per-app ownership |
 | `MCP_RN_NO_REDACT` | - | Disable secret redaction |
+| `MCP_RN_NO_UPDATE_CHECK` | - | Skip the npm "newer version" lookup in `health_check` |
 | `MCP_RN_DEBUG` | - | Enable debug logging |
 
 ## Architecture Notes
@@ -243,7 +286,11 @@ import { RNDevtoolsProfiler } from 'mcp-rn-devtools-sdk';
 - **Target selection:** RN 0.76+ (Fusebox) no longer advertises `vm: 'Hermes'` — the server picks the main runtime by `reactNative.capabilities.prefersFuseboxFrontend` and skips secondary runtimes like Reanimated's. Legacy targets still work via the `vm` field.
 - **Kick-and-poll:** CDP's `awaitPromise` can't resolve React Native's polyfilled Promises, so async in-app operations (AsyncStorage) fire a callback that writes to a result slot, which the server polls.
 - **Clock skew:** log/error entries carry a server-clock `receivedAt` — device clocks can drift seconds from the host, which would break "wait for new logs" cuts.
-- **Reconnection:** exponential backoff, agent re-injected automatically after every bundle reload.
+- **Reconnection:** exponential backoff, agent re-injected automatically after every bundle reload. A pinned target that keeps failing is unpinned after 3 attempts.
+- **Console replay:** `Runtime.enable` replays the runtime's console backlog on every reconnect; entries are deduplicated by timestamp, level and message so warnings do not inflate.
+- **`global` in the evaluate scope:** Hermes exposes `globalThis` but not `global` to `Runtime.evaluate` (Metro only passes `global` to module factories). Injected scripts resolve the global object themselves and `evaluate_js` aliases `global` for the duration of the call.
+- **Multi-Metro:** a known session app is searched across ports 8081–8085 regardless of what the configured port serves. Without a session app: when nothing listens on the configured port and exactly one other port has an app, the server switches to it; a running Metro without an app is left alone (the app is about to appear there), and with several candidates it asks you to `select_target`.
+- **Target identity:** ownership is keyed by `reactNative.logicalDeviceId` (RN 0.73+: a stable hash of app + device, shared by the app's main and Reanimated runtimes), falling back to app id + device name.
 - **Action log caveat:** the agent wraps `store.dispatch` at discovery time; components that captured a direct `dispatch` reference *before* discovery bypass the log (rare — discovery runs at connect).
 
 ## Compatibility
@@ -253,6 +300,18 @@ import { RNDevtoolsProfiler } from 'mcp-rn-devtools-sdk';
 - **Platforms:** iOS, Android
 - **Node.js:** 20+
 - **MCP Hosts:** Claude Code, Claude Desktop, or any MCP-compatible client
+
+## Development
+
+```bash
+mise install          # node 22 + pnpm 9 from .mise.toml (pnpm 10+ breaks the build)
+pnpm install
+pnpm build            # shared → server → sdk
+pnpm test             # vitest, includes fake Metro/Hermes integration tests
+pnpm typecheck && pnpm lint
+```
+
+Release: bump `version` in the three `packages/*/package.json`, push, and publish a GitHub Release — `publish.yml` runs CI and `pnpm -r publish`.
 
 ## License
 

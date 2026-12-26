@@ -1,18 +1,14 @@
 import { emptyNetworkHint, networkFilters, networkResult, readNetwork } from './network-query.js';
 import { redactText } from '../utils/redact.js';
-import { z } from 'zod';
 import type { ToolRegistrar } from './registrar.js';
 import type { ConnectionManager } from '../managers/connection-manager.js';
-import { FULL_PARAM_DESCRIPTION, formatBody, renderEntries } from './entry-format.js';
+import { formatBody, renderEntries } from './entry-format.js';
 
 export function registerGetFailedRequests(server: ToolRegistrar, cm: ConnectionManager): void {
   server.tool(
     'get_failed_requests',
     'Get failed HTTP requests (status >= 400 or network errors) from the running React Native app.',
-    {
-      ...networkFilters,
-      full: z.boolean().optional().default(false).describe(FULL_PARAM_DESCRIPTION),
-    },
+    networkFilters,
     { readOnlyHint: true },
     async ({ full, wait_ms, ...filters }, { signal }) => {
       const { requests, failed } = await readNetwork(cm, { ...filters, statusFilter: 'failed' }, wait_ms, signal);
